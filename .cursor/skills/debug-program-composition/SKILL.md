@@ -83,7 +83,7 @@ also carry `configuration_path` (field names/keys and integer array indexes). In
 published defaults remain independent, and environment imports stay explicit.
 Compilation uses the existing native child/runtime path. Keep prepared payloads
 scope-local instead of copying the enclosing revision into every child. Current
-entrypoint/prepared formats are `lumora-program-v12` / `runengine/request-v10`.
+entrypoint/prepared formats are `lumora-program-v13` / `runengine/request-v10`.
 Exercise `application/test_owned_programs.py`, `domain/test_program_bodies.py`,
 `domain/test_execution_source.py`, `adapters/run_engine/test_owned_compilation.py`
 and shared Local composition/client scenarios. UI inline authoring and remote
@@ -92,7 +92,7 @@ recovery are still outstanding; focused compilation is not a remote cleanup proo
 Published `ProgramRevision.interface` captures raw/model/canonical schemas and owned
 body interfaces. Revisions and idempotent publications include this snapshot; pinned
 calls use the target's stored interface. Admission checks installed-schema drift.
-Program v12 workers validate the selected body's installed models before coordinator
+Program v13 workers validate the selected body's installed models before coordinator
 code, then enforce frozen canonical schemas. Rebuild matched receivers at the remote
 gate; old payloads/revisions have no fallback. Use `test_published_interfaces.py`,
 shared repository contracts and the native changed-worker-model regression. Identical

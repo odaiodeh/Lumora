@@ -45,10 +45,10 @@ class OccurrenceProjection:
             self._calls[ordinal] = call.model_copy(update={"status": status})
             self._revision += 1
 
-    def bind_child(self, ordinal: int, execution_id: str) -> None:
+    def bind_child(self, ordinal: int, execution_id: str, *, call_key: str | None = None) -> None:
         call = self._calls.get(ordinal)
         if call is not None:
-            self._calls[ordinal] = call.model_copy(update={"child_execution_id": execution_id})
+            self._calls[ordinal] = call.model_copy(update={"child_execution_id": execution_id, "call_key": call_key})
             self._revision += 1
 
     def snapshot(self) -> ExecutionObservation:

@@ -222,7 +222,7 @@ not. Root submissions invoke published references, not arbitrary body paths.
 Private prepared requests carry selected-scope contracts, mappings/configuration,
 compiled child requests and source addresses instead of copying the entire source
 revision into every child payload. Installed entrypoint contract is
-`lumora-program-v12`; prepared format is `runengine/request-v10`. There is no old
+`lumora-program-v13`; prepared format is `runengine/request-v10`. There is no old
 prototype-payload migration. Rebuild matched images at the next remote milestone.
 
 Local thread/process and production TypeScript→FastAPI→Mongo checks prove this
@@ -489,7 +489,7 @@ interfaces. The UI invocation form reads the selected revision's configured inpu
 available, otherwise its authored input schema. Additional authored constraints
 remain server-enforced; this is not a complete combined-schema form renderer.
 
-Admission compares installed declarations with the frozen snapshot. The Program v12
+Admission compares installed declarations with the frozen snapshot. The Program v13
 payload carries only the selected body's interface. Before custom coordination, the
 application invoker verifies installed identities and model schemas, then validates
 normalized values against the frozen canonical schemas. Invalid or changed worker
@@ -700,7 +700,7 @@ The Run Engine adapter's `evaluate_result` projects portable state and validates
 labels, then delegates branching/joins to the native graph coordinator. It applies
 approved route placement and named environments through the existing compiler.
 Result and condition-Element routes may coexist; only explicit MAS capabilities
-select the agent-state adapter. These definitions require matched Program v12
+select the agent-state adapter. These definitions require matched Program v13
 workers; old serialized routes without `kind` must be recreated, not silently
 interpreted through a compatibility path. See
 [result-routing verification](evidence/2026-11-11-result-routing.md).
@@ -4363,7 +4363,7 @@ body: a graph block UID or custom dependency alias. Shared compilation stamps it
 into child requests and native observation persists it as part of request identity.
 Roots have no parent call site. Repeated calls share the authored site and have
 distinct execution IDs; `body_path` independently addresses an owned body within
-its published revision. Never infer correlation from engine-ID text. Program v12
+its published revision. Never infer correlation from engine-ID text. Program v13
 carries this metadata. Bounded Operation/Program call and graph-attempt snapshots
 are implemented; resumable updates and canvas overlays remain under development.
 
@@ -4379,6 +4379,40 @@ The latest 256 calls are retained; `truncated` reports earlier loss and
 `next_cursor` pages the retained window. Missing observation is unavailable rather
 than fabricated progress. The shared workbench displays last observed status and
 supports manual refresh, live polling, earlier calls and child links.
-Program v12 publishes this projection through engine-owned snapshot operations;
+Program v13 publishes this projection through engine-owned snapshot operations;
 full graph-state export, waits, resumable updates and nested canvas overlays remain
 separate work. See [occurrence evidence](evidence/2026-11-12-occurrences.md).
+
+
+### Owned-body authoring
+
+The Program editor creates inline bodies from coordinator descriptors and navigates
+through declared dependency paths. Graphs reuse the canvas; custom bodies reuse
+configuration and dependency forms. Saved Resource selections carry `body_path`.
+`ProgramPresentation.children` stores independent layouts by dependency name,
+outside the executable definition. Published references are not editable through
+an owned-body path. See [implementation evidence](evidence/2026-11-14-nested-authoring.md)
+for current verification limits.
+
+
+### Wait and repeated-call observation
+
+Program v13 adds `message_wait` and `timer` occurrence kinds, plus `timed_out`
+termination. Message names and payloads are excluded from this view. Native retry
+backoff also appears as a timer; consumers must filter by kind when counting work
+attempts. `call_key` records the explicit child invocation key separately from its
+authored dependency site, e.g. `body` / `item-0` or `body` / `iteration-1`.
+Run Engine owns waiting and scheduling; the adapter observes its existing operations.
+Matched v13 workers are required. See [evidence](evidence/2026-11-14-wait-observation.md).
+
+
+### Execution graph inspection
+
+`ExecutionGraph` loads the execution's pinned revision and verifies its ID, revision
+number and content digest before resolving `body_path`. A pinned dependency is not
+traversed as an owned body. Graphs show authored topology with the latest retained
+graph occurrence by ordinal; timers/custom calls do not overwrite graph step status.
+Missing observations remain unknown, and edges show possible routes. The existing
+calls table and an expandable graph-step list provide keyboard-accessible child links.
+Custom coordinators retain their actual call/wait view. Draft layout changes have no
+role in historical execution semantics. See [evidence](evidence/2026-11-14-graph-overlays.md).

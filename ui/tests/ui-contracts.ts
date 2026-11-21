@@ -22,6 +22,8 @@ import type { YamlFlowState } from '../client/src/types/graph';
 import type { JsonObject } from '../shared/json';
 import { configurationDefaults } from '../client/src/features/programs/authoring';
 import { initialSchemaInput, parseSchemaNumber, resolveSchema } from '../client/src/components/schema/schema';
+import { verifyGraphObservation } from './graph-observation-contracts';
+import { verifyOwnedBodyEditing } from './owned-body-contracts';
 import { verifyProgramGraphEditing } from './program-graph-contracts';
 import { verifyArtifactContracts } from './artifact-contracts';
 import ProgramReadiness from '../client/src/features/programs/ProgramReadiness';
@@ -34,7 +36,7 @@ function verifyProgramConfigurationSchemas() {
     client,
     children: React.createElement(ProgramDependencies, {
       children: {}, declarations: { reviewer: declaration, constructor: declaration },
-      onChange: () => {}, programs: [], scope: 'owner', disabled: false,
+      onChange: () => {}, catalog: [], onOpenBody: () => {}, programs: [], scope: 'owner', disabled: false,
     }),
   }));
   assert.ok(dependencies.includes('aria-label="Program for reviewer"'));
@@ -250,6 +252,8 @@ export default async function verifyUiContracts() {
   await verifyArtifactContracts();
   verifyProgramConfigurationSchemas();
   verifyProgramGraphEditing();
+  verifyOwnedBodyEditing();
+  verifyGraphObservation();
   verifyWorkflowPlacement();
   verifyResourceEditorBoundaries();
   verifyGraphReferences();

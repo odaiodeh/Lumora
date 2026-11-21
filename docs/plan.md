@@ -1,6 +1,6 @@
 # Program platform: active plan
 
-Updated 2026-11-12. Read [status](status.md) and relevant source; the
+Updated 2026-11-14. Read [status](status.md) and relevant source; the
 [target checklist](architecture/README.md#architecture-acceptance-checklist) defines completion.
 The user authorized implementation of the unified coordinator design. This work
 precedes the remaining delivery/operational milestones; their obligations remain.
@@ -20,7 +20,7 @@ it does not complete the milestone. Continue from the current worktree.
    [Mixed delivery C5](evidence/2026-11-12-mixed-delivery.md) passes controlled thread/process cases.
    [C6 review recovery](evidence/2026-11-12-adlc-review-recovery.md) passes Local/Temporal; broad remote gates remain.
 3. **Active: C — UI and observation.** [Occurrences](evidence/2026-11-12-occurrences.md) now expose calls/attempts and child links in the workbench.
-   Next: nested/control authoring, waits/resumable updates and graph overlays; browser acceptance remains.
+   [Nested authoring](evidence/2026-11-14-nested-authoring.md) and [inline controls](evidence/2026-11-14-inline-controls.md) pass browser publish/run/drill-down; [v13 overlays/waits/keys](evidence/2026-11-14-graph-overlays.md) pass five browser cases; next: resumable updates and remaining observation acceptance.
 4. **D — acceptance.** Rebuild matched Kubernetes/OpenShell receivers, verify
    relevant lifecycle behavior and actual browser journeys, finish cleanup/docs.
 

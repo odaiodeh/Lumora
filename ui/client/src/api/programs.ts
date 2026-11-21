@@ -84,7 +84,7 @@ export interface ProgramInterfacePreview {
   issues: ProgramValidation['issues'];
 }
 export interface ProgramRevision { interface: ProgramInterface; definition: ProgramDefinition; revision: number; content_digest: string }
-export interface ProgramPresentation { positions: Record<string, { x: number; y: number }> }
+export interface ProgramPresentation { children?: Record<string, ProgramPresentation>; positions: Record<string, { x: number; y: number }> }
 export interface ProgramDraft { definition: ProgramDefinition; version: number; presentation: ProgramPresentation }
 export interface ProgramValidation {
   version: number; valid: boolean;
@@ -193,9 +193,9 @@ export async function previewProgramInterface(body: ProgramBody, teamId?: string
 
 
 export interface CallOccurrence {
-  ordinal: number; call_site: string; kind: 'operation' | 'element' | 'program';
-  status: 'running' | 'completed' | 'failed' | 'cancelled';
-  graph_step: number | null; attempt: number; child_execution_id: string | null;
+  ordinal: number; call_site: string; kind: 'operation' | 'element' | 'program' | 'message_wait' | 'timer';
+  status: 'running' | 'completed' | 'failed' | 'cancelled' | 'timed_out';
+  graph_step: number | null; attempt: number; child_execution_id: string | null; call_key: string | null;
 }
 export interface OccurrencePage {
   execution_id: string; revision: number; total: number; truncated: boolean;

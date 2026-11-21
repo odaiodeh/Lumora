@@ -49,6 +49,8 @@ async def test_graph_map_graph_operation_preserves_pinned_calls_order_and_occurr
     observation = await platform.executions.observation(result.execution_id, platform.owner)
     assert observation.occurrences[0].child_execution_id == child.execution_id
     assert observation.occurrences[0].status == "completed"
+    calls = await platform.executions.observation(child.execution_id, platform.owner)
+    assert {call.call_key for call in calls.occurrences} == {"item-0", "item-1", "item-2"}
     grandchildren = await platform.executions.children(child.execution_id, platform.owner)
     assert all(record.call_site == "body" for record in grandchildren)
     assert {item["execution_id"] for item in items} == {

@@ -1,6 +1,6 @@
 # Program platform: current status
 
-Snapshot: 2026-11-12. Coordinator unification remains active; [plan](plan.md) and [target](architecture/README.md) define remaining acceptance.
+Snapshot: 2026-11-14. Coordinator unification remains active; [plan](plan.md) and [target](architecture/README.md) define remaining acceptance.
 
 ## Coordinator unification
 
@@ -10,10 +10,10 @@ Common `CoordinatorRegistration`/`CoordinatorRegistry` catalog now includes nati
 `graph@1`; [explicit strategies](evidence/2026-11-12-coordinator-strategies.md) derive kind and isolate entrypoints.
 Shared dependency projection drives publication diagnostics and child compilation.
 Published revisions now freeze raw/model/canonical interfaces and owned-body contracts.
-Composition, admission, UI invocation and Program v12 workers use the frozen boundary;
+Composition, admission, UI invocation and Program v13 workers use the frozen boundary;
 installed-schema drift rejects execution. See [verification](evidence/2026-11-11-published-interfaces.md).
 [Saved-resource capture](evidence/2026-11-11-configuration-resources.md) now includes typed nested coordinator fields and owned bodies.
-[Step A](evidence/2026-11-11-coordinator-step-a.md) is accepted locally. [Reviewer dependencies](evidence/2026-11-11-reviewer-dependencies.md) replace direct ADLC review calls; [result routing](evidence/2026-11-11-result-routing.md) is verified locally. [Mixed delivery C5](evidence/2026-11-12-mixed-delivery.md) passes controlled thread/process cases; [C6 recovery](evidence/2026-11-12-adlc-review-recovery.md) passes Local/Temporal. [Occurrence views](evidence/2026-11-12-occurrences.md) advance Step C; nested authoring/browser/remote gates remain.
+[Step A](evidence/2026-11-11-coordinator-step-a.md) is accepted locally. [Reviewer dependencies](evidence/2026-11-11-reviewer-dependencies.md) replace direct ADLC review calls; [result routing](evidence/2026-11-11-result-routing.md) is verified locally. [Mixed delivery C5](evidence/2026-11-12-mixed-delivery.md) passes controlled thread/process cases; [C6 recovery](evidence/2026-11-12-adlc-review-recovery.md) passes Local/Temporal. [Occurrence views](evidence/2026-11-12-occurrences.md) advance Step C; [nested authoring](evidence/2026-11-14-nested-authoring.md) and [inline controls](evidence/2026-11-14-inline-controls.md) pass browser execution; [v13 overlays/waits/keys](evidence/2026-11-14-graph-overlays.md) pass browser verification; resumable observation/remote gates remain.
 
 ## Repository cutover
 
@@ -91,7 +91,7 @@ adverse/private-delivery matrix. Normal OpenShell is supported; strict Landlock 
 and need a capable Linux kernel. No paid calls are implicit in regression tests.
 
 Run Engine baseline: `60393440efd3876cd6c81e0b013e8bf6d9167659`; unchanged externally.
-Current formats: request v10, Program v12, state v4, elements v4, scheduled admission
+Current formats: request v10, Program v13, state v4, elements v4, scheduled admission
 v2, bundle v2; Engineering 4/Design 2/review subject 2, Python evaluator 2.0.0. Recreate old
 publications after namespace cutover; use rebuilt matched images, not old aliases.
 

@@ -11,6 +11,8 @@ class OccurrenceKind(StrEnum):
     OPERATION = "operation"
     ELEMENT = "element"
     PROGRAM = "program"
+    MESSAGE_WAIT = "message_wait"
+    TIMER = "timer"
 
 
 class OccurrenceStatus(StrEnum):
@@ -18,6 +20,7 @@ class OccurrenceStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    TIMED_OUT = "timed_out"
 
 
 class CallOccurrence(Model):
@@ -28,6 +31,7 @@ class CallOccurrence(Model):
     graph_step: int | None = Field(default=None, ge=0)
     attempt: int = Field(default=1, ge=1)
     child_execution_id: str | None = None
+    call_key: str | None = Field(default=None, min_length=1)
 
 
 class ExecutionObservation(Model):

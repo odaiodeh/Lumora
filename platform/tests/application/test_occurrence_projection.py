@@ -23,7 +23,8 @@ def test_repeated_sites_have_distinct_occurrences_and_retention_is_explicit():
 def test_child_binding_is_separate_from_authored_identity():
     view = OccurrenceProjection("parent")
     call = view.start("body", OccurrenceKind.PROGRAM)
-    view.bind_child(call, "actual-child")
+    view.bind_child(call, "actual-child", call_key="iteration-2")
     occurrence = view.snapshot().occurrences[0]
     assert occurrence.call_site == "body" and occurrence.child_execution_id == "actual-child"
     assert occurrence.status == "running"
+    assert occurrence.call_key == "iteration-2"

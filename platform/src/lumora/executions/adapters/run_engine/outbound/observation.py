@@ -1,6 +1,8 @@
 """Project recorded native coordination into safe application occurrence snapshots."""
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 
 from pydantic import JsonValue
@@ -128,7 +130,7 @@ class ObservedOperations:
         except Exception:
             await self.finish(ordinal, OccurrenceStatus.FAILED)
             raise
-        self._projection.bind_child(ordinal, handle.run_id)
+        self._projection.bind_child(ordinal, handle.run_id, call_key=key)
         await self._publish()
         return ObservedChild(handle, self, ordinal)
 
@@ -138,11 +140,34 @@ class ObservedOperations:
     def random(self) -> float:
         return self._operations.random()
 
+    @asynccontextmanager
+    async def _wait(self, kind: OccurrenceKind) -> AsyncIterator[None]:
+        # Message names and values may contain application data. Publish only kind/lifecycle.
+        ordinal = self._projection.start(kind.value, kind)
+        await self._publish()
+        try:
+            yield
+        except BaseException as error:
+            status = (
+                OccurrenceStatus.TIMED_OUT if isinstance(error, TimeoutError)
+                else OccurrenceStatus.CANCELLED if isinstance(error, asyncio.CancelledError)
+                else OccurrenceStatus.FAILED
+            )
+            try:
+                await self.finish(ordinal, status)
+            except Exception:
+                error.add_note("Observation publication failed while recording wait termination")
+            raise
+        else:
+            await self.finish(ordinal, OccurrenceStatus.COMPLETED)
+
     async def sleep(self, seconds: float) -> None:
-        await self._operations.sleep(seconds)
+        async with self._wait(OccurrenceKind.TIMER):
+            await self._operations.sleep(seconds)
 
     async def receive(self, name: str, *, timeout: float | None = None) -> JsonValue:
-        return await self._operations.receive(name, timeout=timeout)
+        async with self._wait(OccurrenceKind.MESSAGE_WAIT):
+            return await self._operations.receive(name, timeout=timeout)
 
     async def publish_snapshot(self, data: JsonValue) -> None:
         # Graph checkpoints remain native execution state. The outer Lumora run's

@@ -222,7 +222,7 @@ not. Root submissions invoke published references, not arbitrary body paths.
 Private prepared requests carry selected-scope contracts, mappings/configuration,
 compiled child requests and source addresses instead of copying the entire source
 revision into every child payload. Installed entrypoint contract is
-`lumora-program-v12`; prepared format is `runengine/request-v10`. There is no old
+`lumora-program-v13`; prepared format is `runengine/request-v10`. There is no old
 prototype-payload migration. Rebuild matched images at the next remote milestone.
 
 Local thread/process and production TypeScript→FastAPI→Mongo checks prove this
@@ -489,7 +489,7 @@ interfaces. The UI invocation form reads the selected revision's configured inpu
 available, otherwise its authored input schema. Additional authored constraints
 remain server-enforced; this is not a complete combined-schema form renderer.
 
-Admission compares installed declarations with the frozen snapshot. The Program v12
+Admission compares installed declarations with the frozen snapshot. The Program v13
 payload carries only the selected body's interface. Before custom coordination, the
 application invoker verifies installed identities and model schemas, then validates
 normalized values against the frozen canonical schemas. Invalid or changed worker
@@ -700,7 +700,7 @@ The Run Engine adapter's `evaluate_result` projects portable state and validates
 labels, then delegates branching/joins to the native graph coordinator. It applies
 approved route placement and named environments through the existing compiler.
 Result and condition-Element routes may coexist; only explicit MAS capabilities
-select the agent-state adapter. These definitions require matched Program v12
+select the agent-state adapter. These definitions require matched Program v13
 workers; old serialized routes without `kind` must be recreated, not silently
 interpreted through a compatibility path. See
 [result-routing verification](evidence/2026-11-11-result-routing.md).
@@ -4350,6 +4350,41 @@ The latest 256 calls are retained; `truncated` reports earlier loss and
 `next_cursor` pages the retained window. Missing observation is unavailable rather
 than fabricated progress. The shared workbench displays last observed status and
 supports manual refresh, live polling, earlier calls and child links.
-Program v12 publishes this projection through engine-owned snapshot operations;
-full graph-state export, waits, resumable updates and nested canvas overlays remain
+Program v13 publishes this projection through engine-owned snapshot operations;
+full graph-state export and resumable updates remain
 separate work. See [occurrence evidence](../docs/evidence/2026-11-12-occurrences.md).
+
+
+### Nested Program authoring
+
+`features/programs/owned-bodies.ts` owns immutable body-path updates and independent
+layout traversal. `InlineProgramPicker` uses installed coordinator descriptors;
+`ProgramEditor` navigates owned bodies with the existing graph/configuration views.
+Resource captures are scoped to the active body. Pinned revisions remain separate
+library publications. Focused contracts and the graph browser publish/run/drill-down scenario pass;
+broader control/browser acceptance remains (see `docs/evidence/2026-11-14-nested-authoring.md`).
+
+`tests/nested-program-browser.mjs` exports `verifyNestedProgram(page, loginURL,
+screenshot)` for a caller-owned Playwright page. Build assets with
+`node tests/build-workspace-browser.mjs /tmp/lumora-browser-ui`, then use the owned
+`support.program_browser` fixture (dedicated Mongo/Redis, PYTHONPATH=platform/tests)
+with those assets. The scenario uses real UI actions, saved publications and native
+execution; its caller must close the browser and stop/clean its fixture.
+
+`tests/control-program-browser.mjs` exports `verifyInlineControl(page, loginURL,
+kind)` for Map, Repeat, Choose and Wait using the same fixture. Controls are authored
+inside a graph; Map/Repeat/Choose own a graph body calling a pinned Program. The
+scenario checks native results and actual child links; it does not emulate scheduling.
+See `docs/evidence/2026-11-14-inline-controls.md` for scope and remaining C8 criteria.
+
+
+### Executed graph overlay
+
+`components/executions/ExecutionGraph.tsx` reuses React Flow in read-only mode in
+the shared workbench. `graph-observation.ts` validates published identity, resolves
+owned body paths and selects the latest retained graph call; its contracts cover
+revision/digest mismatch, pinned traversal, retries and loops. Canvas layout currently
+uses deterministic authored order rather than historical draft positions. Edges are
+possible routes, not a claim that they executed. Custom coordinators show actual
+calls/waits. Five actual browser cases cover the v13 views; screenshots and remaining
+limits are in `docs/evidence/2026-11-14-graph-overlays.md`.

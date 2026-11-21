@@ -463,7 +463,11 @@ Initial [child call-site correlation](../../evidence/2026-11-12-call-sites.md)
 is implemented: authored dependency names and actual child IDs are recorded.
 [Operation/Program occurrences](../../evidence/2026-11-12-occurrences.md), graph attempts
 and child links now appear in the shared workbench. Retention is bounded and explicit;
-waits, resumable updates, graph overlays and full nested editing remain open.
+Inline creation, owned-body navigation and scoped layouts use the existing editor.
+[Five v13 browser cases](../../evidence/2026-11-14-graph-overlays.md) verify graph
+nesting, inline controls, call keys, timed waits and read-only graph overlays.
+Overlays resolve the exact published body and use retained occurrences; unobserved
+steps remain unknown. Resumable updates and full observation acceptance remain open.
 
 Definition expansion follows owned bodies and pinned references. Execution drill-down
 follows actual occurrences and child IDs. Editing reusable work creates a draft/new

@@ -9,7 +9,11 @@ from support.secrets import MemorySecretStore, secret_definition
 from lumora.elements.construction.secrets import ConfigurationSecrets
 from lumora.elements.construction.snapshots import SavedResourceResolver
 from lumora.programs.adapters.memory.program_repository import MemoryProgramRepository
-from lumora.programs.authoring import ProgramIssueCode, ProgramResourceSelection
+from lumora.programs.authoring import (
+    ProgramIssueCode,
+    ProgramPresentation,
+    ProgramResourceSelection,
+)
 from lumora.programs.domain.models import CustomCoordinatorDefinition, GraphDefinition, ProgramBody
 from lumora.programs.service import ProgramContractError, ProgramService
 from lumora.resources.domain.bundles import ResourceKey
@@ -190,3 +194,21 @@ async def test_saved_resource_selection_is_scoped_to_owned_graph(application):
                 resource_selections=(selection.model_copy(update={"body_path": invalid_path}),),
             )
     assert (await programs.draft(root.program_id, application.owner)).version == draft.version
+
+
+async def test_owned_canvas_layout_round_trips_without_changing_publication(application):
+    revision = await publish(
+        application, "nested-layout", CustomCoordinatorDefinition(implementation="greeting", version="1")
+    )
+    draft = await application.programs.draft("nested-layout", application.owner)
+    layout = ProgramPresentation.model_validate({
+        "positions": {"work": {"x": 10, "y": 20}},
+        "children": {"body": {"positions": {"work": {"x": 30, "y": 40}}}},
+    })
+    saved = await application.programs.save(
+        draft.definition, application.owner, expected_version=draft.version, presentation=layout
+    )
+    loaded = await application.programs.draft("nested-layout", application.owner)
+    assert loaded.presentation == saved.presentation == layout
+    assert ProgramPresentation.model_validate_json(layout.model_dump_json()) == layout
+    assert await application.programs.revision(revision.reference, application.owner) == revision

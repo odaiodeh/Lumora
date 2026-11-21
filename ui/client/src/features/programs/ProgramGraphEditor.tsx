@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import ReactFlow, { Background, Controls, MarkerType, type Connection, type Edge, type Node, type NodeChange } from 'react-flow-renderer';
-import type { GraphDefinition, GraphStep, ProgramBindings, ProgramProjection, ProgramPresentation, ProgramRef, ProgramSummary, ResourceSelection } from '@/api/programs';
+import type { GraphDefinition, GraphStep, ProgramBindings, ProgramProjection, ProgramPresentation, ProgramRef, ProgramDescriptor, ProgramSummary, ResourceSelection } from '@/api/programs';
 import { Button } from '@/components/ui/button';
 import JsonField from '@/components/schema/JsonField';
 import ProgramPicker from './ProgramPicker';
 import ResourcePicker from './ResourcePicker';
+import InlineProgramPicker from './InlineProgramPicker';
 import ResourceAdoption from './ResourceAdoption';
 import ElementContracts from './ElementContracts';
 import ConditionalRouteEditor from './ConditionalRouteEditor';
@@ -13,7 +14,8 @@ import { branchEdgeId, orderingEdgeId, removeGraphEdges, removeGraphStep } from 
 import { programTargetLabel } from './authoring';
 
 /** The canvas projects the canonical definition; it owns no second executable model. */
-export default function ProgramGraphEditor({ graph, presentation, onChange, onPresentation, programs, profiles, teamId, scope, disabled, onResourceSelection }: {
+export default function ProgramGraphEditor({ graph, presentation, onChange, onPresentation, programs, profiles, teamId, scope, disabled, onResourceSelection, catalog, onOpenBody }: {
+  catalog: ProgramDescriptor[]; onOpenBody: (name: string) => void;
   graph: GraphDefinition; presentation: ProgramPresentation; onChange: (value: GraphDefinition) => void;
   onPresentation: (value: ProgramPresentation) => void; programs: ProgramSummary[];
   teamId?: string; scope: string; disabled: boolean;
@@ -66,6 +68,11 @@ export default function ProgramGraphEditor({ graph, presentation, onChange, onPr
         onChange({ ...graph, steps: [...graph.steps, step], entry: graph.entry || uid, exit: graph.exit || uid });
         setSelected(uid);
       }} />
+      <InlineProgramPicker catalog={catalog} disabled={disabled} onCreate={program => {
+        const uid = crypto.randomUUID();
+        onChange({ ...graph, steps: [...graph.steps, { kind: 'program', uid, program, inputs: {}, outputs: {}, environment_imports: {}, max_attempts: 1, metadata: {} }], entry: graph.entry || uid, exit: graph.exit || uid });
+        setSelected(uid);
+      }} />
       <h3 className="font-medium">Add a program block</h3>
       <ProgramPicker value={call} onChange={setCall} programs={programs} teamId={teamId} scope={scope} disabled={disabled} label="Reusable program" />
       <Button type="button" variant="outline" disabled={disabled || !call} onClick={() => {
@@ -94,6 +101,7 @@ export default function ProgramGraphEditor({ graph, presentation, onChange, onPr
         setSelected('');
       }}>Remove block</Button></div>
       {step.kind === 'program' && <>
+        {!('program_id' in step.program) && <Button type="button" variant="outline" disabled={disabled} onClick={() => onOpenBody(step.uid)}>Edit inline body</Button>}
         {!('program_id' in step.program) && <p className="text-sm">{programTargetLabel(step.program, programs)} — saved within this Program.</p>}
         <ProgramPicker label={'program_id' in step.program ? 'Called program' : 'Replace inline body with published program'} value={'program_id' in step.program ? step.program : undefined} programs={programs} teamId={teamId} scope={scope} disabled={disabled} onChange={program => update({ ...step, program })} />
       </>}

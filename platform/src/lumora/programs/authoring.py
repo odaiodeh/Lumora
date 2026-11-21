@@ -17,6 +17,7 @@ class CanvasPosition(Model):
 
 
 class ProgramPresentation(Model):
+    children: dict[str, ProgramPresentation] = Field(default_factory=dict, max_length=10_000)
     positions: dict[str, CanvasPosition] = Field(default_factory=dict, max_length=10_000)
 
 

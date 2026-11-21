@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { publishProgram, saveProgram, validateProgramDraft, type CustomCoordinatorDefinition, type GraphDefinition, type ProgramDefinition, type ProgramDescriptor, type ProgramDraft, type ProgramPresentation, type ProgramSummary, type ProgramValidation } from '@/api/programs';
+import { publishProgram, saveProgram, validateProgramDraft, type CustomCoordinatorDefinition, type GraphDefinition, type ProgramBody, type ProgramDefinition, type ProgramDescriptor, type ProgramDraft, type ProgramPresentation, type ProgramSummary, type ProgramValidation } from '@/api/programs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { WorkspaceIdentity } from '@/hooks/use-workspace-identity';
 import type { JsonObject } from '@shared/json';
-import { configurationDefaults, emptyGraphDefinition, programError } from './authoring';
+import { configurationDefaults, emptyGraphDefinition, programError, programTargetLabel } from './authoring';
 import JsonField from '@/components/schema/JsonField';
 import ProgramConfiguration from './ProgramConfiguration';
 import ProgramDependencies from './ProgramDependencies';
@@ -15,6 +15,7 @@ import { useProgramRevisions } from './queries';
 import { activeResourceSelections, queueResourceSelection, type PendingResourceSelection } from './resource-selections';
 import ProgramReadiness from './ProgramReadiness';
 import { useProgramInterface } from './use-program-interface';
+import { bodyAt, replaceBody, presentationAt, replacePresentation, retainPresentation } from './owned-bodies';
 
 function emptyDefinition(id: string, owner: WorkspaceIdentity): ProgramDefinition {
   return {
@@ -56,9 +57,19 @@ export default function ProgramEditor({ id, initial, owner, scope, catalog, prog
   const form = useRef<HTMLFormElement>(null);
   const lifecycle = useRef(new AbortController());
   const action = useRef(false);
-  const implementation = definition.implementation;
+  const [bodyPath, setBodyPath] = useState<string[]>([]);
+  const body = bodyAt(definition, bodyPath);
+  const implementation = body.implementation;
+  const changeBody = (value: ProgramBody) => {
+    const next = replaceBody(definition, bodyPath, value);
+    setResourceSelections(previous => activeResourceSelections(next.implementation, previous));
+    setDefinition(next);
+    setPresentation(previous => retainPresentation(next, previous));
+  };
+  const captureResource = (selection: PendingResourceSelection) => setResourceSelections(previous => queueResourceSelection(previous, { ...selection, body_path: bodyPath }));
+  const navigate = (path: string[]) => { if (reportValidity(form.current, 'save')) setBodyPath(path); };
   const descriptor = catalog.find(value => implementation.kind === 'graph' ? value.kind === 'graph' : value.kind === 'application' && value.key === implementation.implementation && value.version === implementation.version);
-  const interfacePreview = useProgramInterface(definition, implementation.kind === 'application', owner.teamId);
+  const interfacePreview = useProgramInterface(body, implementation.kind === 'application', owner.teamId);
   const dirty = edited || resourceSelections.length > 0 || saved !== JSON.stringify([definition, presentation]);
   const revisions = useProgramRevisions(id, scope, owner.teamId, version > 0);
   useEffect(() => { onState(dirty, busy || configurationBusy || invocationBusy); }, [dirty, busy, configurationBusy, invocationBusy, onState]);
@@ -70,8 +81,7 @@ export default function ProgramEditor({ id, initial, owner, scope, catalog, prog
     return () => controller.abort();
   }, []);
   const changeImplementation = (value: CustomCoordinatorDefinition | GraphDefinition) => {
-    setResourceSelections(previous => activeResourceSelections(value, previous));
-    setDefinition(previous => ({ ...previous, implementation: value }));
+    changeBody({ ...body, implementation: value });
   };
   const perform = async (intent: 'save' | 'publish', operation: (signal: AbortSignal) => Promise<void>) => {
     if (action.current || configurationBusy || !reportValidity(form.current, intent)) return;
@@ -113,28 +123,31 @@ export default function ProgramEditor({ id, initial, owner, scope, catalog, prog
     <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-xl font-semibold">{version ? definition.name : 'New program'}</h2><span className="text-sm text-muted-foreground">{version ? `Draft version ${version}${dirty ? ' / unsaved changes' : ''}` : 'Unsaved draft'}</span></div>
     {error && <p role="alert" className="text-destructive">{error}</p>}{notice && <p role="status">{notice}</p>}
     <form ref={form} noValidate className="space-y-5" onChange={() => setEdited(true)} onSubmit={event => { event.preventDefault(); void perform('save', async signal => { await save(signal); }); }}>
-      <fieldset disabled={busy || configurationBusy} className="space-y-4">
-        <label className="block space-y-1 text-sm"><span>Program name</span><Input className="text-inherit" aria-label="Program name" required data-draft-required value={definition.name} onChange={event => setDefinition({ ...definition, name: event.target.value })} /></label>
-        <label className="block space-y-1 text-sm"><span>Start from</span><select aria-label="Program source" className="block w-full rounded border bg-background p-2" value={selectedSource} disabled={busy || version > 0} required data-draft-required onChange={event => chooseSource(event.target.value)}>
+      <nav aria-label="Program body" className="flex flex-wrap items-center gap-2">
+        {[[], ...bodyPath.map((_, index) => bodyPath.slice(0, index + 1))].map((path, index) => <Button key={JSON.stringify(path)} type="button" variant="ghost" disabled={busy || configurationBusy || index === bodyPath.length} onClick={() => navigate(path)}>{index === 0 ? definition.name || 'Root Program' : `${bodyPath[index - 1]} / ${programTargetLabel(bodyAt(definition, path), programs)}`}</Button>)}
+      </nav>
+      <fieldset key={JSON.stringify(bodyPath)} disabled={busy || configurationBusy} className="space-y-4">
+        <label className="block space-y-1 text-sm"><span>Root Program name</span><Input className="text-inherit" aria-label="Program name" required data-draft-required value={definition.name} onChange={event => setDefinition({ ...definition, name: event.target.value })} /></label>
+        {!bodyPath.length && <label className="block space-y-1 text-sm"><span>Start from</span><select aria-label="Program source" className="block w-full rounded border bg-background p-2" value={selectedSource} disabled={busy || version > 0} required data-draft-required onChange={event => chooseSource(event.target.value)}>
           <option value="">Choose how to define the work</option>
           {catalog.map(value => <option key={JSON.stringify([value.key, value.version])} value={JSON.stringify([value.key, value.version])}>{value.name}</option>)}
-        </select></label>
+        </select></label>}
         {descriptor && implementation.kind === 'application' && <><p className="text-sm text-muted-foreground">{descriptor.description}</p>
-          <ProgramConfiguration key={JSON.stringify([descriptor.key, descriptor.version])} descriptor={descriptor} config={implementation.config} disabled={busy || configurationBusy} scope={scope} teamId={owner.teamId} profiles={profiles} environments={Object.keys(implementation.environments)} onBusyChange={setConfigurationBusy} onResourceSelection={selection => setResourceSelections(previous => queueResourceSelection(previous, selection))} onChange={config => changeImplementation({ ...implementation, config })} />
-          <ProgramDependencies children={implementation.children} declarations={interfacePreview.preview?.interface?.dependencies} resolving={interfacePreview.pending} resolutionIssue={interfacePreview.error ?? interfacePreview.preview?.issues[0]?.message} onChange={children => changeImplementation({ ...implementation, children, child_environment_imports: Object.fromEntries(Object.entries(implementation.child_environment_imports).filter(([name]) => !Object.hasOwn(implementation.children, name) || Object.hasOwn(children, name))) })} programs={available} teamId={owner.teamId} scope={scope} disabled={busy} />
+          <ProgramConfiguration key={JSON.stringify([descriptor.key, descriptor.version])} descriptor={descriptor} config={implementation.config} disabled={busy || configurationBusy} scope={scope} teamId={owner.teamId} profiles={profiles} environments={Object.keys(implementation.environments)} onBusyChange={setConfigurationBusy} onResourceSelection={captureResource} onChange={config => changeImplementation({ ...implementation, config })} />
+          <ProgramDependencies catalog={catalog} onOpenBody={name => navigate([...bodyPath, name])} children={implementation.children} declarations={interfacePreview.preview?.interface?.dependencies} resolving={interfacePreview.pending} resolutionIssue={interfacePreview.error ?? interfacePreview.preview?.issues[0]?.message} onChange={children => changeImplementation({ ...implementation, children, child_environment_imports: Object.fromEntries(Object.entries(implementation.child_environment_imports).filter(([name]) => !Object.hasOwn(implementation.children, name) || Object.hasOwn(children, name))) })} programs={available} teamId={owner.teamId} scope={scope} disabled={busy} />
         </>}
-        {implementation.kind === 'graph' && <ProgramGraphEditor graph={implementation} presentation={presentation} onChange={changeImplementation} onPresentation={setPresentation} programs={available} profiles={profiles} teamId={owner.teamId} scope={scope} disabled={busy} onResourceSelection={selection => setResourceSelections(previous => queueResourceSelection(previous, selection))} />}
+        {implementation.kind === 'graph' && <ProgramGraphEditor catalog={catalog} onOpenBody={name => navigate([...bodyPath, name])} graph={implementation} presentation={presentationAt(presentation, bodyPath)} onChange={changeImplementation} onPresentation={view => setPresentation(previous => replacePresentation(previous, bodyPath, view))} programs={available} profiles={profiles} teamId={owner.teamId} scope={scope} disabled={busy} onResourceSelection={captureResource} />}
         {resourceSelections.length > 0 && <p className="text-sm text-muted-foreground">{resourceSelections.length} saved element selection(s) will be resolved when this draft is saved.</p>}
         <details className="space-y-3"><summary>Execution settings</summary>
-          <label className="block text-sm">Execution profile<select aria-label="Execution profile" className="block w-full rounded border bg-background p-2" value={definition.execution_profile ?? ''} onChange={event => setDefinition({ ...definition, execution_profile: event.target.value || null })}>
-            <option value="">Platform default</option>{definition.execution_profile && !profiles.includes(definition.execution_profile) && <option value={definition.execution_profile}>{definition.execution_profile} (unavailable)</option>}{profiles.map(profile => <option key={profile}>{profile}</option>)}
+          <label className="block text-sm">Execution profile<select aria-label="Execution profile" className="block w-full rounded border bg-background p-2" value={body.execution_profile ?? ''} onChange={event => changeBody({ ...body, execution_profile: event.target.value || null })}>
+            <option value="">{bodyPath.length ? 'Inherit enclosing Program' : 'Platform default'}</option>{body.execution_profile && !profiles.includes(body.execution_profile) && <option value={body.execution_profile}>{body.execution_profile} (unavailable)</option>}{profiles.map(profile => <option key={profile}>{profile}</option>)}
           </select></label>
           <JsonField label="Named environments" value={implementation.environments} objectOnly disabled={busy} onChange={value => changeImplementation({ ...implementation, environments: value as Record<string, string> })} />
           {implementation.kind === 'application' && <JsonField label="Child Program environment imports" value={implementation.child_environment_imports} objectOnly disabled={busy} onChange={value => changeImplementation({ ...implementation, child_environment_imports: value as Record<string, Record<string, string>> })} />}
         </details>
         <details className="space-y-3"><summary>Public input and output contracts</summary>
-          <JsonField label="Input schema" value={definition.input_schema} objectOnly disabled={busy} onChange={value => setDefinition({ ...definition, input_schema: value as JsonObject })} />
-          <JsonField label="Output schema" value={definition.output_schema} objectOnly disabled={busy} onChange={value => setDefinition({ ...definition, output_schema: value as JsonObject })} />
+          <JsonField label="Input schema" value={body.input_schema} objectOnly disabled={busy} onChange={value => changeBody({ ...body, input_schema: value as JsonObject })} />
+          <JsonField label="Output schema" value={body.output_schema} objectOnly disabled={busy} onChange={value => changeBody({ ...body, output_schema: value as JsonObject })} />
         </details>
       </fieldset>
       <div className="flex gap-3"><Button type="submit" variant="outline" disabled={busy || configurationBusy || !selectedSource}>Save draft</Button>

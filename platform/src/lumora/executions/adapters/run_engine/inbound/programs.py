@@ -29,7 +29,7 @@ from lumora.programs.domain.bindings import BindingError, project
 from lumora.programs.invocation import CoordinatorInvoker, ProgramInvocationContractError
 from lumora.programs.state import StateContractError
 
-__runengine_contract__ = "lumora-program-v12"
+__runengine_contract__ = "lumora-program-v13"
 
 
 @application_errors
