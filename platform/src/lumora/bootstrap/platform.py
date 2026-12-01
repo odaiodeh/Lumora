@@ -80,7 +80,7 @@ from lumora.services.auth.adapters.crypto import FieldCipher
 from lumora.services.auth.adapters.redis_sessions import RedisSessionReader
 from lumora.services.collaboration.adapters.redis.edit_locks import RedisEditLockStore
 from lumora.services.collaboration.editing import TeamEditService
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.identity.adapters.memory.consent import MemoryConsents
 from lumora.services.identity.adapters.mongo.consent import MongoConsents
 from lumora.services.identity.consent import ConsentService

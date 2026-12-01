@@ -30,7 +30,7 @@ from lumora.executions.domain.profile_access import (
     ProfileGrant,
 )
 from lumora.programs.domain.models import CustomCoordinatorDefinition, ProgramDefinition
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.identity.domain import Identity
 from lumora.services.interactions.adapters.wire import root_key
 from lumora.services.scheduling.programs import program_schedule_id

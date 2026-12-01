@@ -6,7 +6,7 @@ from lumora.bootstrap.settings.interaction_settings import (
 )
 from lumora.executions.adapters.run_engine.inbound.settings import load_receiver_settings
 from lumora.executions.adapters.run_engine.outbound.errors import application_errors
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.interactions.adapters.redis_store import RedisInteractionStore
 
 __runengine_contract__ = "lumora-interactions-v1"

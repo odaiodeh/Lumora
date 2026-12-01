@@ -13,7 +13,7 @@ from pymongo import AsyncMongoClient
 
 from lumora.async_work import await_owned
 from lumora.programs.domain.models import ProgramDefinition
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.identity.domain import Identity
 from support.condition_scenarios import routing_graph
 from support.identity import authenticated_cookie

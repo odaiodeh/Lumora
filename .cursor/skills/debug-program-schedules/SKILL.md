@@ -3,6 +3,10 @@ name: debug-program-schedules
 description: Diagnose Lumora native program schedules, reused Temporal workflow IDs, stale calendar edits, tick admission, and schedule-history replay.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 # Diagnose native Lumora schedules
 
 Read [the native schedule contract](../../../docs/program-platform-development.md#native-program-schedules)

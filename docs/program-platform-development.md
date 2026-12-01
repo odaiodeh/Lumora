@@ -1,7 +1,12 @@
 # Program platform development
 
-For the active implementation target, use the [unified coordinator milestone](architecture/coordinator-programs/README.md).
-This guide documents implemented contracts; target capabilities remain distinct.
+> **M0 Transition Banner (2026-12-01):** This guide documents **currently
+> implemented v3 code on `main` only** — it is NOT the target specification.
+> All normative v4-Final rules live in [docs/architecture/adr/](architecture/adr/README.md)
+> (`ADR-0001..0003`) and the active migration roadmap lives in [docs/plan.md](plan.md)
+> (`M0 -> M8`). Legacy sections of this guide are pruned at each milestone's
+> Deletion Gate (`M2`–`M8`).
+> [coordinator-programs/README.md](architecture/coordinator-programs/README.md) is superseded.
 
 
 This describes the implemented foundation. The full migration is still in progress.

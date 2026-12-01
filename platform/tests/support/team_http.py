@@ -13,7 +13,7 @@ from lumora.api.authentication import SessionAuthenticator
 from lumora.bootstrap.platform import compose_platform
 from lumora.bootstrap.settings.platform_settings import PlatformSettings
 from lumora.services.actions.service import ActionsService
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from support.identity import authenticated_cookie
 
 

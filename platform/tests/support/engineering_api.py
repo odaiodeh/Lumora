@@ -18,7 +18,7 @@ from lumora.bootstrap.settings.platform_settings import PlatformSettings
 from lumora.services.artifacts.access_models import ArtifactActor
 from lumora.services.artifacts.domain.models import BlobArtifactRef
 from lumora.services.artifacts.service import ArtifactService
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.identity.domain import Identity
 from lumora.services.verification.adapters.mongo.check_runs import MongoCheckRunRepository
 from lumora.services.verification.check_ports import CheckRunnerPolicy

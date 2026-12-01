@@ -16,7 +16,7 @@ from temporalio.client import Client
 from lumora.bootstrap.settings.interaction_settings import InteractionBackend
 from lumora.bootstrap.settings.platform_settings import AuthenticationKind
 from lumora.bootstrap.settings.worker_settings import WorkerSettings
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.interactions.adapters.wire import root_key
 
 

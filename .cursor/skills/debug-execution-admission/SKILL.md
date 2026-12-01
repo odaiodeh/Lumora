@@ -3,6 +3,10 @@ name: debug-execution-admission
 description: Diagnose Lumora root submission races, uncertain acknowledgements, delivery fencing, cancellation, coordinator recovery and shared execution-tree work budgets.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 # Diagnose root execution admission
 
 Start with [current status](../../../docs/status.md) and [the active plan](../../../docs/plan.md).

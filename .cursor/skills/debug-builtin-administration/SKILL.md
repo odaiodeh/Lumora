@@ -3,6 +3,10 @@ name: debug-builtin-administration
 description: Diagnose or extend Lumora curated resource publication, administration, dependency visibility, private configuration, version conflicts and editor leases.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 # Diagnose curated resource administration
 
 Trace the Repository Management screen through `api/resources.ts`, native

@@ -11,7 +11,7 @@ from lumora.resources.domain.models import Resource
 from lumora.resources.repository.builtin_resource_descriptor_repository import (
     BuiltinResourceDescriptorRepository as BuiltinResourceDescriptorRepositoryPort,
 )
-from lumora.services.connections.adapters.mongo.helpers import identity_q
+from lumora.infrastructure.clients.adapters.mongo.helpers import identity_q
 from lumora.services.identity.domain import Identity
 
 logger = logging.getLogger(__name__)

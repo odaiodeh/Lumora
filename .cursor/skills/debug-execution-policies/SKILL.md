@@ -3,6 +3,10 @@ name: debug-execution-policies
 description: Diagnose owner-scoped execution-profile access and Lumora OpenShell startup policies, egress enforcement and retained-environment policy ownership.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 # Diagnose execution policies
 
 For owner/profile permission failures, start with

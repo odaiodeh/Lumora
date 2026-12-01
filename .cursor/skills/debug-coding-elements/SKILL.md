@@ -3,6 +3,10 @@ name: debug-coding-elements
 description: Implement or debug Lumora coding-agent CLI elements, remote images and policies, protected credentials, and explicit Kubernetes/OpenShell live workflow tests.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 Read the [coding contract and ownership](../../../docs/program-platform-development.md#coding-agents-and-codex-cli)
 and [test setup](../../../platform/tests/infra/README.md#optional-live-codex-coding-workflow)
 for this workflow.
@@ -89,7 +93,7 @@ editing commands fail. Smoke-test namespace support in the actual sandbox before
 paid calls. On the tested host, nested namespaces are denied, so the externally
 isolated OpenShell fixture explicitly sets receiver-only
 `LUMORA_CODEX_SANDBOX_MODE=danger-full-access`. Keep workspace-write as the default
-and never silently downgrade it or expose this choice in resource lumora.bootstrap.settings. A supplied OpenShell policy replaces image
+and never silently downgrade it or expose this choice in resource config. A supplied OpenShell policy replaces image
 policy, including filesystem and process fields. Give Python receiver services
 and Codex API calls separate endpoint/binary rules. Existing sandbox IDs retain
 the policy of their external owner.

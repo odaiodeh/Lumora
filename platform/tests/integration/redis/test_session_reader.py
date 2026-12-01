@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from lumora.services.auth.adapters.redis_sessions import RedisSessionReader
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 
 
 @pytest.mark.parametrize("decode", [True, False])

@@ -16,7 +16,7 @@ from support.ui_clients import run_contracts
 from lumora.bootstrap.credentials import receiver_auth
 from lumora.bootstrap.settings.receiver_settings import CredentialBackend
 from lumora.services.auth.credentials.models import StoredCredential
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 
 
 async def test_native_curated_inspection_distinguishes_base_and_overlay_views(

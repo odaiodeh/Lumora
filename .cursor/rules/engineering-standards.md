@@ -6,14 +6,15 @@ globs:
 
 # Engineering standards
 
-Follow the user's task and the applicable architecture. For the platform
-platform, start/resume with `docs/status.md` and `docs/plan.md`. Search and read
-relevant sections of `docs/architecture/README.md` and the development guide;
-retrieve specific proof through `docs/evidence/README.md`. Do not load full guides
-or historical archives by default. Rewrite compact status/plan facts and keep
-detailed milestone results in evidence records. The full goal/target still define
-completion. Historical implementation patterns do not override the target.
-The fresh platform platform has no requirement to retain superseded APIs,
+Follow the user's task and the frozen v4-Final architecture
+(`docs/architecture/adr/README.md`). Start/resume with `docs/status.md` and
+`docs/plan.md`. Search and read relevant sections of
+`docs/architecture/README.md` and the development guide; retrieve specific proof
+through `docs/evidence/README.md`. Do not load full guides or historical
+archives by default. Rewrite compact status/plan facts and keep detailed
+milestone results in evidence records. The full goal/target and frozen ADRs
+define completion. Historical implementation patterns do not override the
+target. The fresh Lumora platform has no requirement to retain superseded APIs,
 formats, workers, aliases, or compatibility facades. Other services consuming
 shared libraries retain their own contracts unless their migration is authorized.
 

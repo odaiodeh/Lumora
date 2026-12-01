@@ -91,9 +91,9 @@ For full endpoint catalog (72 endpoints), component details, and hook documentat
 | App entry | `App.tsx`, `main.tsx` |
 | Route definitions | `pages/` |
 | API client setup | `http/` |
-| Build lumora.bootstrap.settings | `vite.config.ts`, `tailwind.config.ts` |
-| Nginx lumora.bootstrap.settings | `ui/deployment/nginx.conf.template` |
-| Proxy lumora.bootstrap.settings (dev) | `ui/vite.config.ts` |
+| Build config | `vite.config.ts`, `tailwind.config.ts` |
+| Nginx config | `ui/deployment/nginx.conf.template` |
+| Proxy config (dev) | `ui/vite.config.ts` |
 
 ## Domain Rules
 

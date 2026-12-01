@@ -1,118 +1,119 @@
-# Program platform: active plan
+# Lumora: Active Plan (`v4-Final` Migration `M0 -> M8`)
 
-Updated 2026-11-14. Read [status](status.md) and relevant source; the
-[target checklist](architecture/README.md#architecture-acceptance-checklist) defines completion.
-The user authorized implementation of the unified coordinator design. This work
-precedes the remaining delivery/operational milestones; their obligations remain.
+Updated: 2026-12-01. Read [status](status.md) and [frozen ADRs](architecture/adr/README.md)
+(`ADR-0001..0003`) before coding. [coordinator-programs/README.md](architecture/coordinator-programs/README.md)
+is superseded; finish zero of C8–C10 against Program v13.
 
-## Active milestone: unified coordinators and composable Programs
+## Cutover Discipline
 
-Specification: [complete design and C1-C10 acceptance](architecture/coordinator-programs/README.md).
-The [foundation checkpoint](evidence/2026-11-11-coordinator-foundation.md) is implemented;
-it does not complete the milestone. Continue from the current worktree.
+1. **In-place on `main`:** Land the new layer, migrate callers, execute that
+   milestone's Hard Deletion Gate in the same milestone, and keep CI green.
+2. **Shrinking ratchet:** `platform/tests/architecture/test_v4_invariants.py`
+   tracks forbidden legacy `(location, symbol)` refs; it can only shrink and
+   MUST reach **zero** at `M8`.
+3. **Port before delete:** C5/C6/C7, file/Git completion, exact-subject Human
+   Review, and ADLC journeys MUST pass on v4 before `M4` deletes v3 hosts.
 
-1. **A — accepted locally.** [Contract/discovery acceptance](evidence/2026-11-11-coordinator-step-a.md)
-   covers specifications, frozen interfaces/declarations, resource capture and all four compositions.
-   Full browser/remote gates remain in C/D; this does not complete the milestone.
-2. **B — accepted for controlled native scope.** [Reviewer dependencies](evidence/2026-11-11-reviewer-dependencies.md)
-   replace direct ADLC review calls; confirmation preserves exact work/policy/ancestry.
-   [Generic result routing](evidence/2026-11-11-result-routing.md) passes local/API/client checks (C7).
-   [Mixed delivery C5](evidence/2026-11-12-mixed-delivery.md) passes controlled thread/process cases.
-   [C6 review recovery](evidence/2026-11-12-adlc-review-recovery.md) passes Local/Temporal; broad remote gates remain.
-3. **Active: C — UI and observation.** [Occurrences](evidence/2026-11-12-occurrences.md) now expose calls/attempts and child links in the workbench.
-   [Nested authoring](evidence/2026-11-14-nested-authoring.md) and [inline controls](evidence/2026-11-14-inline-controls.md) pass browser publish/run/drill-down; [v13 overlays/waits/keys](evidence/2026-11-14-graph-overlays.md) pass five browser cases; next: resumable updates and remaining observation acceptance.
-4. **D — acceptance.** Rebuild matched Kubernetes/OpenShell receivers, verify
-   relevant lifecycle behavior and actual browser journeys, finish cleanup/docs.
+```text
+  [DONE] M0 ──▶ [NEXT] M1 (DP1||2) ──▶ M2 (DP3) ──▶ M3 (DP4+RE10) ──▶ M4 (DP5+6)
+                                                                          │
+  M8 (Remote+Release) ◀── M7 (1:1 UI) ◀── M6 (DP8+9+RE09) ◀── M5 (DP7) ◀──┘
+```
 
-Apply focused verification during A-C; batch heavy gates at coherent boundaries.
-Exit only when C1-C10 have current implementation and scoped evidence. Checkpoint
-reports do not stop autonomous work or erase later overall obligations.
+## Active Step: `M1` — SDK & Catalog (`DP1 || DP2`)
 
-## Completed requested milestone: feature-owned repository and plugin layout
+- **Build:** `lumora/sdk/` (`@port`, `@host_port`, `@contract`, `Contract[I,O,E]`,
+  `StreamDelivery`, `ContractAdapter`, `Ref[P]`, `Slot`, `ProgramSlot`,
+  `SlotRequires`, `ShapeRule`, `Effects`, `Mediation`, `ToolSource`,
+  `ToolSelection`, `HttpAuth`, `BearerAuth`, `Plugin`, `PolicyPreset`,
+  `OperationContext`, `ProgramRuntime`, `FailureKind`, `sdk/testing.py`) with
+  **zero** imports from `lumora.*` or external SDKs; `lumora/catalog/`
+  (Tier-1/Tier-2 loader, registries, declarative `ShapeRule` engine);
+  `sdk.__all__` snapshot test.
+- **Delete Gate:** Remove duplicate ad-hoc interface definitions as callers move.
+- **Verify:** Cold-import purity of `lumora.sdk`, golden schema, nominal
+  `refines=`, `ContractAdapter`, and `ShapeRule` engine tests pass.
 
-[Accepted cutover](evidence/2026-11-09-repository-structure.md). Outcome: remove unused applications and replaced runtimes, retain useful capability
-construction and product flows, make component ownership visible in the directory
-structure, and verify the cutover without compatibility aliases.
+## Remaining Milestones (`M2 -> M8`)
 
-- `platform/src/lumora`: feature-owned Elements, Resources, Programs, Executions,
-  shared product services, FastAPI transport and composition roots. Local domain,
-  ports, services and adapters; no global domain/application directory split.
-- `platform/src/plugins`: capability-owned plugins, optionally contributing
-  both Elements and Programs through manifests and the existing registries.
-- Retain `ui`, move Identity to `identity`, actual shared helpers to
-  `packages/service-support`, deployment to `infra`, development/CI to `tools`.
-- Remove bundled RAG, separate admin backend, user CLI, old Flask/custom/LangGraph
-  platform execution, singleton composition and unused scheduling/session facades.
-  Keep specs/factories/builders, transitive resource snapshots and agent behavior.
-- Retain administration/consent through native platform services and actual UI
-  clients. Keep generic Program state separate from explicit conversation state.
-- Verify baseline/native/client/browser/package gates; rebuild matched receivers
-  for representative Kubernetes and normal OpenShell execution. Record exact scope.
-- Update active README/skills/tooling/deployment references; leave historical evidence
-  snapshot-specific. No commit/push/staging unless the user requests it.
-
-The additional user-authorized [Lumora naming cutover](branding.md) updates
-core/imports, capability `plugins`, CLI/configuration, UI and deployment names.
-Historical evidence and actual external service identities remain snapshot-specific.
-[Current rename evidence](evidence/2026-11-10-lumora-rename.md) records its own checks;
-prior Flareward images remain historical. The [checkout/remote move](evidence/2026-11-10-lumora-checkout.md)
-is also complete, with preserved uncommitted work and repaired tooling paths.
-
-## Accepted product prerequisite
-
-The [live authored feature](evidence/2026-11-08-live-feature-authoring.md) accepts a
-thin UI-authored designer/coder/candidate/root, real OpenShell planning/coding,
-independent checks, exact human review and retained source after compute removal.
-Controlled tests cover design revision and repair. Full UX and platform acceptance
-remain open; do not repeat paid/live investigations without a relevant reason.
-
-[Completion contracts](evidence/2026-11-08-completion-contracts.md) and
-[file/Git proof](evidence/2026-11-08-git-completion.md) provide named Engineering
-choices, frozen candidate/check contracts, direct file/nested Git selection,
-repair/check/review and retained work through one published revision.
-
-## Remaining overall milestone order
-
-| Order | Outcome | Remaining acceptance |
-| --- | --- | --- |
-| 1 | Unified coordinator milestone | Complete steps A-D and C1-C10 above; foundation alone is insufficient. |
-| 2 | Completion alternatives and delivery | Choice UX, live Git, authorized intake/CI/CD, uncertain-effect reconciliation and larger unchanged reuse. |
-| 3 | Remaining authoring and observation | Audit the broader target after C1-C10; complete remaining sharing, curated editing and Session/browser behavior without rebuilding accepted flows. |
-| 4 | Remaining controls and remote operation | Credential recovery/rotation/private delivery, stale fencing, tenant/profile capacity/fairness, admitted dynamic work and remaining service behavior migration. |
-| 5 | Operational and final acceptance | Required current-source host/backend/load/recovery/cleanup matrices, cluster deployment and requirement-by-requirement audit. |
-
-Boundaries: Elements construct through specs/factories/builders; Programs compose
-through typed runtime ports. Run Engine owns scheduling/waits/invocation/environment
-lifetimes. Lumora owns authority, accepted outcomes and business records. Git is an
-optional capability; ordinary results remain typed data. Preserve exact candidate
--> independent checks -> approval -> delivery receipt -> validation semantics.
-Do not add Git/ADLC-specific compiler branches or another scheduler/registry.
-
-Required carry-over obligations remain:
-
-- Private isolated receiver delivery: inspect the [SDK request](../integrations/run-engine-private-receiver-delivery-request.md).
-  Never expose root-wide material/vault keys or substitute broad credentials.
-- Remaining worker/Session/schedule/crash combinations, cleanup-outbox recovery,
-  bounded renewal/revocation, source/workflow credential rotation and stale attempts.
-- Current-image isolation/reuse, terminal/adverse cleanup and child ownership across
-  the full host/backend matrix. Cutover now passes all four child-owned combinations;
-  remaining adverse/private-delivery cases need the broad remote milestone.
-- Native sharing create/accept/copy and curated draft/nested editing where still
-  pending. Preserve retained behavior rather than restoring removed singleton roots.
-- Complete Session/browser acceptance, occurrence/attempt views and elegant,
-  accessible canvas/inspector/root overview with nested execution drill-down.
-- External-effect intent identities and reconciliation of lost acknowledgements;
-  uncertainty never permits blind redispatch. No mocked delivery presented as live.
-
-## Verification cadence
-
-Use focused tests/static checks during implementation; coherent integration gates
-at milestones. Batch Docker/Temporal/Kubernetes/OpenShell/browser work, with full
-final coverage. Rebuild matched images after installed code changes; historical
-images do not prove the current source. Use dedicated Lumora infrastructure only.
-Poll confirmed-live handles; observation timeout does not justify duplicate runs.
-No implicit paid calls. Record scope, source/image identities and limitations in
-focused [evidence](evidence/README.md). Keep status <=100 and plan <=120 lines;
-rewrite facts rather than appending diaries. Continuous SOLID/hexagonal boundaries,
-typed models/enums, cohesive classes, minimal Python and owned async lifetimes apply
-to production and test code throughout, not as a final hardening phase.
+- **`M2` — Resources & Probes (`DP3`):**
+  - *Build:* `lumora/resources/` (UUID `Ref[P]`, `AsyncExitStack` DAG builder
+    with `ATTEMPT_SHARED`/`EDGE_ISOLATED`, `.probe()`, worker-lifetime
+    credential-free `HttpClientPool`, `/api/resources?provides=`). Move
+    `plugins/{processes,workspaces}.py` -> `lumora/operations/host/`. Port
+    Resource plugins (`openai`, `openai_compatible`, `gemini`, `mcp`,
+    `retrieval`, `ssh`, `openshift`, auth connectors).
+  - *Delete Gate:* Delete `plugins/actions`, `mcp_proxy`,
+    `elements/categories/{llm,provider,retriever,tool}_builder.py`,
+    `elements/{llms,providers,retrievers,cards}`.
+  - *Verify:* Diamond dedup, `EDGE_ISOLATED`, cycle rejection, fault-injected
+    LIFO teardown, `.probe()`, and `?provides=` API tests.
+- **`M3` — Operations & Safe Delivery (`DP4` + Run Engine `RE-10`):**
+  - *Build:* Land **RE-10** in companion `run-engine` (`max_attempts` + 3-state
+    `DispatchPhase = PRE_DISPATCH | DISPATCHED | UNKNOWN`). Build
+    `lumora/operations/` (`OperationInvoker`, `Effects`, `Mediation`,
+    `ShapeRule` wiring, `ToolSource`/`ToolSelection`). Port `codex`, `claude`,
+    `web`, `git`, `github_actions`, `artifacts`, `human_review`, `verification`,
+    `a2a`, `agents.run@1` (`Mediation.FULL`) + `agents.deep@1` (`Mediation.NONE`).
+  - *Delete Gate:* Delete `SingleTool`/`McpProxyTool`, `tools`-vs-`providers`
+    split, `plugins/deep_agent` package (folded into `plugins/agents`),
+    unconditional unsafe retry default, and migrated `elements/` ops.
+  - *Verify:* Local + Temporal `PRE_DISPATCH` vs `DISPATCHED`/`UNKNOWN`
+    (`max_attempts=1` + `OUTCOME_UNKNOWN`), `Mediation.NONE` sandbox gate,
+    `/api/callables?contract=`.
+- **`M4` — Programs, `lumora.graph@1` & Lockfiles (`DP5 -> DP6`, BIG DELETE GATE):**
+  - *Build:* v4 `ProgramRuntime`, `Slot`/`ProgramSlot`/`CallBinding`,
+    `lumora.graph@1` (`CallStep`, 3-scope state, lexical-order parallel writes,
+    local `MatchRoute`/`RuleRoute`, `JoinPolicy.ACTIVE`, reducible loops,
+    Artifact Claim-Check), `lumora.{map,repeat,choose,wait}@1`,
+    `programs/revisions/` (`RevisionManifest`, drift, republish), `step.uid#visit`
+    occurrences + resumable cursor (**C8 backend**). Port `adlc`, `adlc_git`,
+    `human_review`, `verification`, `testing`, `agents.loop@1`.
+  - *BIG DELETE GATE:* Delete ALL of `lumora/elements/`, `ProgramCompiler` graph
+    path, `NativeGraphStrategy`, `CustomCoordinatorStrategy`, `PreparedGraph`,
+    `PreparedCoordinator`, `programs/graph/*`, `ProgramGraphState`,
+    `AgentProgramGraphState`, `GraphElementSpec`, `ProgramState.output`,
+    `_graph_sites`, `ChildContracts`, `ConfiguredInterface`,
+    `PluginDefinition.{elements,graph_validators}`, `plugins/{mas,routing,human_interaction}`,
+    and formats v13/bundle v2/state v4/elements v4.
+  - *Verify:* Zero `runengine.programs.graph`/`lumora.elements` imports; Local +
+    Temporal replay of all 4 visual/Python pairings, joins, loops, zero-worker
+    routing, C5/C6/C7 & ADLC journeys, drift/republish, C8 cursor.
+- **`M5` — Admission, `My Connections` & `ExecutionBudget` (`DP7`):**
+  - *Build:* `admissions/` (`AdmitExecution`, `AdmissionRecord`),
+    `connections/` (`OAuthAppRegistry`, `My Connections`, `CredentialBroker`
+    single-flight + CAS + `invalid_grant` fencing + Jira 3LO + `OWNER`/`CALLER`),
+    `budgets/` (micro-USD `BudgetLedger`, monotonic chains, 3-phase
+    Reserve/Top-Up/Settle, workflow-time deadlines, `FAIL_FAST`/`GRACEFUL`).
+    Policy-deny remote Connection use until `M6`.
+  - *Delete Gate:* Delete `services/auth` `AuthHandle` closures, direct
+    credential lookups in `services/access/admission.py`, non-`AdmitExecution`
+    entrypoints.
+  - *Verify:* Refresh concurrency & stale-refresher fencing, parallel `map`
+    budget race, replay-idempotent Reserve/Settle, `OUTCOME_UNKNOWN` hold.
+- **`M6` — Ingress, Policy & Zero-Vault (`DP8 -> DP9` + Run Engine `RE-09`):**
+  - *Build:* Land **RE-09** in `run-engine` (`attempt_envelope`: suspended-Job
+    -> OwnerRef-Secret -> resume + orphan GC; stdin prelude). Build
+    `admissions/subscriptions/`, `policy/` (`AdmissionPolicy`, `PolicyPresets`,
+    Tier-1/Tier-2 manifest loader), `executions/gateway/` (`AttemptToken`,
+    `AttemptGateway`, taint redaction, Egress Auth Proxy), Zero-Vault `receiver.py`.
+  - *ZERO-VAULT DELETE GATE:* Remove receiver `mongo_uri`/`redis_uri`/vault keys,
+    `MongoConfigurationSecrets`, `RedisApprovalGate`, `RedisInteractionStore`,
+    `FileWorkflowCredentials`, duplicate schedule/event admission, and
+    `integrations/run-engine-private-receiver-delivery-request.md`.
+  - *Verify:* Canary secret absent from Temporal, logs, pod YAML, outputs &
+    errors; bad `AttemptToken` rejected; Tier-2 zero Control-Plane import.
+- **`M7` — 1:1 Product UI Cutover:**
+  - *Build:* 4-tab Library (`Programs | Operations | Resources | My Connections`),
+    `Executions`, `Reviews`, `Triggers`; schema pickers; `CallStep` + local
+    route canvas; `.probe()`; OAuth 3LO Connect; drift/republish; resumable
+    overlays & budget meters (**C8 UI**).
+  - *Delete Gate:* Delete `ConditionalRouteEditor.tsx`, `ElementContracts.tsx`,
+    `ResourceCategory` pickers, legacy `AgentRepository`/`AgenticTemplates`/`ScheduledWorkflows`.
+  - *Verify:* `tsc`, `vite build`, API contract checks, full browser E2E journey.
+- **`M8` — Remote Matrix & Release Acceptance (**C9 + C10**):**
+  - *Build & Verify:* Rebuild matched Control Plane, Temporal worker, and
+    Zero-Vault K8s/OpenShell images + Helm wiring; pass Local/Temporal x
+    Thread/Process/K8s/OpenShell matrix + adverse cleanup + ADLC E2E; assert
+    ratchet is **empty (`0`)**; audit every `ADR-0001..0003` clause in
+    `docs/evidence/`. Prune remaining legacy doc sections & skills.

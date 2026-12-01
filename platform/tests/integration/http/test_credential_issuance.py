@@ -15,7 +15,7 @@ from support.verification import verification_policy
 
 from lumora.bootstrap.settings.platform_settings import VerificationAuthorityConfig
 from lumora.programs.domain.models import CustomCoordinatorDefinition, ProgramDefinition
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.identity.domain import Identity
 
 

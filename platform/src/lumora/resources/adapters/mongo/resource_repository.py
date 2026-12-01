@@ -6,7 +6,7 @@ from pymongo.database import Database
 
 from lumora.resources.domain.models import Resource, ResourceQuery
 from lumora.resources.repository.base import ResourceRepository
-from lumora.services.connections.adapters.mongo.helpers import identity_q
+from lumora.infrastructure.clients.adapters.mongo.helpers import identity_q
 from lumora.services.identity.domain import Identity
 from lumora.services.reporting.domain.models import GroupedCount
 

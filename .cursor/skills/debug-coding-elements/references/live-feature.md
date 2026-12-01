@@ -22,7 +22,7 @@ Build matched receiver/Codex images at the coherent milestone and verify them wi
 well as runtime code. After a host-only helper correction, distinguish that older
 full snapshot from a fresh `--platform` comparison of production/runtime sources;
 never claim changed execution source matches an old image. Test profile helpers
-must retain concrete SDK lumora.bootstrap.settings classes; a base `ExecutorConfig` can serialize with
+must retain concrete SDK config classes; a base `ExecutorConfig` can serialize with
 warnings when placed in the operator settings union.
 
 With current dedicated services, valid mTLS files, an explicitly selected image,

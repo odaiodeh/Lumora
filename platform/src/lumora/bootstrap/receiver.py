@@ -21,7 +21,7 @@ from lumora.executions.context import ExecutionContextHolder
 from lumora.programs.graph.runtime_binder import NodeRuntimeBindings
 from lumora.resources.adapters.mongo.configuration_secrets import MongoConfigurationSecrets
 from lumora.services.auth.adapters.crypto import FieldCipher
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.interactions.adapters.buffered_channel import BufferedChannel
 from lumora.services.interactions.adapters.redis_gate import RedisApprovalGate
 from lumora.services.interactions.adapters.redis_store import RedisInteractionStore

@@ -3,6 +3,10 @@ name: debug-native-tracing
 description: Diagnose Lumora native receiver tracing, OTLP export, session correlation, concurrent ownership, and cancellation cleanup.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 # Diagnose native receiver tracing
 
 Read [the native tracing contract](../../../docs/program-platform-development.md#native-tracing).

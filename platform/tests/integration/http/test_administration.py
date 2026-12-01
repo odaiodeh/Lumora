@@ -10,7 +10,7 @@ from support.native_settings import session_settings
 from support.server import api_process
 from support.ui_clients import run_contracts
 
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 
 
 async def test_configuration_authority_conflict_validation_and_consent_restart(

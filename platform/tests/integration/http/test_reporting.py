@@ -15,7 +15,7 @@ from support.ui_clients import run_contracts
 
 from lumora.executions.adapters.mongo.execution_repository import MongoExecutionRepository
 from lumora.programs.domain.models import CustomCoordinatorDefinition, ProgramDefinition
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 
 
 async def test_reporting_native_authority_root_counts_and_pinned_names(

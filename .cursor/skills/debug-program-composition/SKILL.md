@@ -3,6 +3,10 @@ name: debug-program-composition
 description: Diagnose Lumora program-library authoring, pinned composition, Map/Repeat/Choose/Wait, native replay and the Programs UI.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 # Diagnose program composition
 
 Read [current composition contracts](../../../docs/program-platform-development.md#core-composition-programs)

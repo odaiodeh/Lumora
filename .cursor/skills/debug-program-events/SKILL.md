@@ -3,6 +3,10 @@ name: debug-program-events
 description: Diagnose Lumora event-source authority, frozen Program templates, duplicate delivery, private errors and native restart/replay.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 # Diagnose Program event starts
 
 Read [current status](../../../docs/status.md), [the active plan](../../../docs/plan.md)

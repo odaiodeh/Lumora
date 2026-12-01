@@ -19,7 +19,7 @@ from lumora.programs.domain.models import (
     ProgramImplementation,
     ProgramRevision,
 )
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.identity.domain import Identity
 from lumora.services.reviews.access import ReviewGrant, review_credential_key
 from lumora.services.reviews.domain.models import ReviewRecord

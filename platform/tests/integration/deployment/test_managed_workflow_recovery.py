@@ -24,7 +24,7 @@ from lumora.executions.adapters.mongo.execution_repository import MongoExecution
 from lumora.executions.domain.models import ExecutionRecord
 from lumora.programs.domain.models import ProgramDefinition
 from lumora.services.access.issuance import CredentialReservation
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.reviews.domain.models import ReviewRecord
 from plugins.human_review.elements.specification import (
     ELEMENT_SPECIFICATIONS as REVIEW_SPECIFICATIONS,

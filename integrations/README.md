@@ -34,6 +34,39 @@ prototype. See [development setup](../docs/program-platform-development.md).
 | RE-06 | Conditional selected paths rejoin correctly | Implemented by committed ACTIVE joins, including pending frontier and loop/checkpoint handling. |
 | RE-07 | Explicit unknown-label failure | Fixed by `6039344`: validate the entire selection before scheduling, fail with `UNKNOWN_CONDITION_LABEL`, and omit returned values from diagnostics/condition events. Legacy IGNORE remains supported. |
 | RE-08 | Unresolved-join completion diagnostics | ACTIVE traversal now fails when retained dependencies cannot progress. Strict labels are supplied separately by RE-07; intentional termination need not execute the declared exit. |
+| **RE-09** | [Ephemeral out-of-band `attempt_envelope` delivery](run-engine-attempt-envelope-request.md) | **Specified (target M6).** Supersedes `run-engine-private-receiver-delivery-request.md`. K8s suspended-Job -> OwnerRef Secret -> resume + orphan GC; stdin prelude for Process/OpenShell/exec. |
+| **RE-10** | [Per-invocation `max_attempts` & fail-closed `DispatchPhase`](run-engine-invocation-retry-descriptor-request.md) | **Specified (target M3).** Propagates `max_attempts=1` to Temporal + 3-state `PRE_DISPATCH \| DISPATCHED \| UNKNOWN` (default `UNKNOWN`). |
+
+### v4-Final Lumora <-> Run Engine Seam Boundary
+
+```text
+  ┌────────────────────────────────────────────────────────────────────────┐
+  │                        LUMORA CONTROL PLANE                            │
+  │  Owns: lumora.graph@1, RevisionManifest, CredentialBroker,             │
+  │        BudgetLedger, AdmissionPolicy, AttemptGateway                   │
+  └──────────────────────────┬─────────────────────────────────────────────┘
+                             │ Generic Outbound Seams ONLY (NO graph SDK!)
+             ┌───────────────┴───────────────┐
+             ▼                               ▼
+     RE-10 (M3)                       RE-09 (M6)
+     max_attempts +                   opaque attempt_envelope
+     DispatchPhase (3-state)          (K8s OwnerRef Secret / stdin prelude)
+             │                               │
+             └───────────────┬───────────────┘
+                             ▼
+  ╔════════════════════════════════════════════════════════════════════════╗
+  ║                             RUN ENGINE                                 ║
+  ║  • Durable Temporal replay & child coordination                        ║
+  ║  • Invocation dispatch, cancellation, recovery                         ║
+  ║  • Physical environment lifecycles (Thread/Process/K8s/OpenShell)      ║
+  ╚════════════════════════════════════════════════════════════════════════╝
+```
+
+> **v4-Final Note (`ADR-0001`):** At **M4**, Lumora deletes all imports of
+> `runengine.programs.graph.*` and runs `lumora.graph@1` directly on
+> `ProgramRuntime`. Run Engine remains responsible for scheduling, durable
+> coordination, invocation dispatch, physical environment lifecycles, and
+> generic seams **RE-09** and **RE-10**.
 
 ## Earlier verification against the join commit
 

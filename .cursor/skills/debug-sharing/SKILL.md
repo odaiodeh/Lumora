@@ -3,6 +3,10 @@ name: debug-sharing
 description: Diagnose native invitation authorization, concurrent decisions, dependency copying, and sharing UI lifetimes in Lumora.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 # Diagnose native sharing
 
 Trace the actual request from ui/client/src/api/shares.ts through the FastAPI

@@ -3,6 +3,10 @@ name: debug-mcp-elements
 description: Diagnose Lumora saved MCP provider/tool resources, async preparation, actual MCP SDK metadata/execution, task-owned protocol fixtures and pinned agent-session snapshots.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 # Diagnose MCP element construction
 
 Read [the saved-tool contract](../../../docs/program-platform-development.md#saved-mcp-tool-resources).

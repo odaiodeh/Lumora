@@ -21,7 +21,7 @@ from lumora.executions.adapters.mongo.execution_repository import MongoExecution
 from lumora.executions.domain.access import WorkflowAccess
 from lumora.programs.domain.bindings import PathBinding
 from lumora.programs.domain.models import GraphDefinition, ProgramCallStep, ProgramDefinition
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.identity.domain import Identity
 from lumora.services.reviews.domain.results import HumanReviewResult
 from plugins.adlc.programs.design import DesignResult, FeatureRequest

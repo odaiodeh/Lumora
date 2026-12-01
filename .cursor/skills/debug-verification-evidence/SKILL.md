@@ -3,6 +3,10 @@ name: debug-verification-evidence
 description: Diagnose Lumora verification admission, trusted CI dispatch, uncertain acknowledgements, candidate provenance, scoped authority and API/worker recovery.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 # Diagnose verification evidence
 
 Use [implemented contracts](../../../docs/program-platform-development.md#verification-plans-and-trusted-evidence-admission)

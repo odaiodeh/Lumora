@@ -2,96 +2,91 @@
 
 **From intent to reality.**
 
-Lumora combines **lumen** (light) and **aurora** (dawn). The name represents
-a new beginning: intelligence bringing ideas into reality, from the first intent
-to a delivered outcome.
+Lumora combines **lumen** (light) and **aurora** (dawn): intelligence bringing
+ideas into verified reality, from initial intent to delivered outcome.
 
-Lumora is a platform for composing and executing agentic development workflows.
-Configured capabilities perform work; reusable Programs coordinate those capabilities
-and other Programs through typed contracts and a shared execution lifecycle.
+Lumora is a composable, zero-vault platform for authoring and executing agentic
+development workflows. Typed **Resources** provide in-process dependencies,
+bounded **Operations** perform recorded work, and durable **Programs** (visual
+`lumora.graph@1` or installed Python coordinators) orchestrate both through one
+shared runtime, policy, and observation model.
 
-Programs configure coordinator implementations: native graph coordination and
-plugin coordination share the catalog, publication and execution lifecycle.
-See the [coordinator design](docs/architecture/coordinator-programs/README.md)
-and [implementation status](docs/status.md) for completed and pending work.
+> **Architecture Constitution:** Lumora is migrating in-place (`M0 -> M8`) to
+> the frozen **v4-Final** architecture. Start with
+> [docs/architecture/adr/README.md](docs/architecture/adr/README.md),
+> [docs/status.md](docs/status.md), and [docs/plan.md](docs/plan.md).
 
-## One public model
+## Canonical Public Model (v4-Final)
 
-- **Element:** an installed capability specification, configuration schema, factory
-  and dependency requirements. An **Operation** is an executable Element.
-- **Resource:** saved Element configuration, captured with its dependency closure.
-- **Program:** configured work with input/output contracts and published revisions.
-  Visual graph composition and registered backend coordination implement this same
-  model. Either can invoke operations or other Programs.
-- **Execution:** one run of a published Program, with results, children, reviews,
-  artifacts and execution placement. A **Session** optionally retains interaction
-  across Executions; structured data and conversation are explicit choices.
+- **Port (`@port`, `@host_port`):** Pure in-process Python `Protocol` for
+  Resource and host dependencies.
+- **Contract (`@contract`):** Pure JSON wire interface `Contract[I, O, E]` with
+  optional typed live stream events (`DELTA | LATEST | DURABLE`).
+- **Resource (`@resource_type`):** Saved configuration providing `>= 1` Ports,
+  constructed per attempt in one `AsyncExitStack`, supporting live `.probe()`.
+- **Operation (`@operation_type`):** Single bounded, recorded worker call
+  implementing `>= 1` Contracts via `Ref[Port]` + host ports (fail-closed
+  `Effects.UNSAFE`, `Mediation.NONE`).
+- **Program (`@coordinator_type`):** Durable workflow (`lumora.graph@1` or
+  installed Python) implementing 1 Contract and composing via `Slot[Contract]` /
+  `ProgramSlot[Contract]` on a unified `ProgramRuntime`.
+- **Platform Records:** Immutable `RevisionManifest` lockfiles, `AdmissionRecord`
+  (pinned OAuth grants + micro-USD `ExecutionBudget`), and `Subscription`
+  triggers (`cron`, `webhook`, `stream`).
 
-Existing blueprint documents are workflow templates imported into Program drafts.
-New authoring uses the Programs library and its canvas/configuration editor.
-Construction dependencies describe what to build; execution edges describe what to
-run. Specifications, factories and builders remain the capability construction path.
-
-## Architecture
+## Architecture Overview
 
 ```text
-+------------------------------ UI ------------------------------+
-| Resources | Programs library/canvas | Executions | Reviews     |
-| Optional Sessions | Results and retained artifacts             |
-+--------------------------------+-------------------------------+
-                                 | HTTP
-+--------------------------------v-------------------------------+
-| Lumora: authoring, admission, Program contracts,               |
-| construction, verification, review and artifact services       |
-| Domain values and application-owned ports                      |
-+--------------------------------+-------------------------------+
-                                 | adapters
-+--------------------------------v-------------------------------+
-| Run Engine | Storage | Identity | Capability integrations      |
-| Coordination and graphs | Invocation and environment reuse     |
-+--------------------------------+-------------------------------+
-                                 |
-+--------------------------------v-------------------------------+
-| Temporal | Workers | Thread/process | Kubernetes | OpenShell   |
-| Coding agents | Models | Tools | External services             |
-+----------------------------------------------------------------+
+  ┌──────────────────────────────────────────────────────────────────────┐
+  │                       LUMORA 1:1 PRODUCT UI                          │
+  │  Library: Programs │ Operations │ Resources │ My Connections         │
+  │  Runtime: Executions Workbench  │ Reviews   │ Triggers               │
+  └──────────────────────────────────┬───────────────────────────────────┘
+                                     │ HTTP / SSE
+                                     ▼
+  ╔══════════════════════════════════════════════════════════════════════╗
+  ║                   LUMORA CONTROL PLANE (Hexagonal)                   ║
+  ║                                                                      ║
+  ║  • sdk / catalog     Pure declarations & declarative ShapeRule engine║
+  ║  • resources / ops   UUID Ref[P], AsyncExitStack DI, Effects/Mediate ║
+  ║  • programs          Unified ProgramRuntime, lumora.graph@1, Lockfile║
+  ║  • connections       My Connections, OAuth 2.0 3LO CredentialBroker  ║
+  ║  • budgets / policy  Micro-USD BudgetLedger, AdmissionPolicy, Tiers  ║
+  ║  • gateway / domain  AttemptGateway, Artifacts, Reviews, Verification║
+  ╚═════════════════╤═════════════════════════════════╤══════════════════╝
+                    │ RE-09 / RE-10 Ports             │ AttemptGateway
+                    ▼                                 ▼
+  ┌──────────────────────────────────┐  ┌────────────────────────────────┐
+  │           RUN ENGINE             │  │     ZERO-VAULT RECEIVERS       │
+  │  • Temporal durable replay       │  │  • Thread / Process / K8s /    │
+  │  • Invocation dispatch & retries │  │    OpenShell (ZERO vault keys) │
+  │  • Physical environment lifecycle│  │  • Scoped AttemptToken only    │
+  └──────────────────────────────────┘  └────────────────────────────────┘
 ```
 
-Lumora owns product policy, typed work contracts and authoritative business records.
-Run Engine owns scheduling, coordination, native waits, invocation and environments.
-An agent's successful exit is distinct from independent verification and authorized
-human acceptance. Git revisions are supported identities; the core remains generic.
+Lumora owns product policy, typed contracts, credential brokerage, budgets, and
+authoritative business records. Run Engine owns scheduling, durable coordination,
+invocation dispatch, and physical environment lifecycles.
 
 ## Repository
 
 | Directory | Responsibility |
 | --- | --- |
-| `platform/` | Feature-owned core (`lumora`) and optional capability plugins (`plugins`), API, workers and tests |
-| `ui/` | React canvas, catalogs, execution workbench and shared API clients |
-| `identity/` | Authentication, users, teams and directory integration |
-| `packages/service-support/` | Infrastructure utilities shared by platform and Identity (`global_utils` package) |
-| `infra/` | Deployment charts; dedicated test infrastructure remains under `platform/tests/infra/` |
+| `platform/` | Hexagonal core (`lumora`), pure plugin SDK (`lumora.sdk`), capability plugins (`plugins`), API, workers, tests |
+| `ui/` | React Flow authoring canvas, 4-tab library, execution workbench, shared API clients |
+| `identity/` | Authentication, users, teams, and directory integration |
+| `packages/service-support/` | Shared infrastructure utilities (`global_utils`) |
+| `infra/` | Deployment charts (dedicated test infra lives in `platform/tests/infra/`) |
+| `integrations/` | Companion Run Engine seam specifications (`RE-01..RE-10`) |
 | `tools/dev/`, `tools/ci/` | Local service tooling and CI pipelines |
 
-Core features own their models, ports, services and adapters locally. Plugin folders
-are organized by capability and may contribute Elements and Programs together.
-Only the composition root selects concrete plugins. There is no old `mas` namespace
-or second execution engine. RAG ingestion, the separate admin app and the user CLI
-have been removed; platform administration and consent use the platform API.
+## Start and Develop
 
-## Start and develop
-
-- [Lumora naming, package installation and configuration cutover](docs/branding.md)
-
-- [Platform setup and API/worker commands](platform/README.md)
-- [UI setup](ui/README.md)
-- [Local service tooling](tools/dev/LOCAL_DEV_GUIDE.md)
-- [Target architecture, ownership and ASCII diagrams](docs/architecture/README.md)
-- [Implemented contracts and development guide](docs/program-platform-development.md)
-- [Current status](docs/status.md) and [milestone plan](docs/plan.md)
-- [Verification evidence](docs/evidence/README.md)
-- [Platform tests](platform/tests/README.md) and [dedicated infrastructure](platform/tests/infra/README.md)
-
-The target architecture is broader than current acceptance. Live ADLC checkpoints
-exist; complete UI convergence, delivery integrations, remaining service retirement,
-remote recovery and load acceptance are tracked explicitly in the status and plan.
+- [Frozen ADRs (`ADR-0001..0003`)](docs/architecture/adr/README.md)
+- [Architecture overview & Current vs. Target map](docs/architecture/README.md)
+- [Current status](docs/status.md) and [active migration plan (`M0 -> M8`)](docs/plan.md)
+- [Implemented v3 contracts & development guide](docs/program-platform-development.md)
+- [Platform setup](platform/README.md) and [UI setup](ui/README.md)
+- [Run Engine integration seams](integrations/README.md)
+- [Verification evidence index](docs/evidence/README.md)
+- [Platform tests](platform/tests/README.md) and [local dev guide](tools/dev/LOCAL_DEV_GUIDE.md)

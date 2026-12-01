@@ -3,6 +3,10 @@ name: debug-session-ui
 description: Diagnose Lumora session creation, chat state, turn-specific streaming, cancellation, and team scope across the existing UI and native FastAPI boundary.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 # Diagnose native UI sessions
 
 Start with the failing production client in `ui/client/src/api/sessions.ts` and
@@ -32,7 +36,7 @@ approved names/default, never raw backend configuration. Preserve `execution`
 beside `cfg_dict`, the loaded version, and selected team scope. Omission preserves
 the preference; an explicit null profile clears it. An unavailable saved name
 must stay visible, including while discovery fails. The generic schema form merges
-only the editable resource name with element lumora.bootstrap.settings; merging the whole resource
+only the editable resource name with element config; merging the whole resource
 schema would leak execution/identity metadata into element configuration.
 Workflow authoring uses `WorkflowPlacementEditor` in the save dialog. Trace
 `workflowPlacement`/`applyWorkflowPlacement`, blueprint reconstruction, resolver and

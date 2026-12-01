@@ -9,7 +9,7 @@ import pytest
 
 from lumora.async_work import await_owned
 from lumora.executions.domain.context import ExecutionContext
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.identity.domain import Identity
 from lumora.services.interactions.adapters.redis_gate import RedisApprovalGate
 from lumora.services.interactions.adapters.redis_store import RedisInteractionStore

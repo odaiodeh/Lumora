@@ -17,7 +17,7 @@ from lumora.resources.domain.categories import (
 )
 from lumora.resources.domain.models import Resource
 from lumora.resources.errors import ResourceDuplicateNameError, ResourceStorageError
-from lumora.services.connections.adapters.mongo.helpers import identity_q
+from lumora.infrastructure.clients.adapters.mongo.helpers import identity_q
 from lumora.services.identity.domain import Identity
 
 

@@ -13,7 +13,7 @@ from lumora.programs.templates.models.blueprint import BlueprintDraft
 from lumora.programs.templates.models.prompt_shortcuts import PromptShortcuts
 from lumora.programs.templates.repository.repository import BlueprintRepository
 from lumora.resources.domain.categories import ResourceCategory
-from lumora.services.connections.adapters.mongo.helpers import identity_q
+from lumora.infrastructure.clients.adapters.mongo.helpers import identity_q
 from lumora.services.identity.domain import Identity
 
 

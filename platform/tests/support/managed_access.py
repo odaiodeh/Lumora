@@ -15,7 +15,7 @@ from lumora.bootstrap.settings.platform_settings import (
     PlatformSettings,
     VerificationAuthorityConfig,
 )
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.identity.domain import Identity
 from support.identity import authenticated_cookie
 from support.review_api import review_settings

@@ -16,7 +16,7 @@ from lumora.services.collaboration.editing import (
     EditLockScope,
     EditLockUnavailable,
 )
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 
 
 @pytest.fixture

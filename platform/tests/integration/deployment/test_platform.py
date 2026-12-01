@@ -19,7 +19,7 @@ from lumora.bootstrap.settings.worker_settings import WorkerSettings
 from lumora.programs.domain.bindings import PathBinding
 from lumora.programs.domain.models import CustomCoordinatorDefinition, ProgramDefinition
 from lumora.programs.graph.state.graph_state import GraphState
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.identity.domain import Identity
 from lumora.services.interactions.adapters.wire import root_key
 

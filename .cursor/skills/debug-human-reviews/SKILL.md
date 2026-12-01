@@ -3,6 +3,10 @@ name: debug-human-reviews
 description: Diagnose Lumora business Human Review authorization, immutable decisions, engine wakeups, restart recovery and reviewer UI behavior. Tool approval tickets are a separate mechanism.
 ---
 
+> **M0 Transition Notice (2026-12-01):** This skill covers currently implemented
+> v3 paths on `main`. For v4-Final target rules and `M1 -> M8` cutover gates, see
+> `docs/architecture/adr/README.md` and `docs/plan.md`.
+
 # Diagnose Human Review
 
 Read the [current contracts](../../../docs/program-platform-development.md#human-review)

@@ -1,6 +1,9 @@
-# Request: private material delivery to isolated invocation receivers
+# Request: private material delivery to isolated invocation receivers (Superseded)
 
-Status: capability request, not a confirmed Run Engine bug. Inspected baseline:
+> **Superseded on 2026-12-01 by [RE-09: Generic Ephemeral Out-of-Band `attempt_envelope` Delivery](run-engine-attempt-envelope-request.md).**
+> Retained temporarily until the **M6 Zero-Vault Delete Gate** removes this file.
+
+Status: superseded capability request. Inspected baseline:
 `60393440efd3876cd6c81e0b013e8bf6d9167659`. Lumora has not changed the companion
 checkout. Please identify an existing public capability if it already covers this.
 

@@ -12,7 +12,7 @@ from lumora.programs.templates.exceptions import (
     BlueprintDuplicateNameError,
     BlueprintStorageError,
 )
-from lumora.services.connections.adapters.mongo.helpers import identity_q
+from lumora.infrastructure.clients.adapters.mongo.helpers import identity_q
 from lumora.services.identity.domain import Identity
 
 

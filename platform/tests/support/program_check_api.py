@@ -11,7 +11,7 @@ from runengine.invocation.config import ExecutorConfig
 
 from lumora.bootstrap.settings.platform_settings import PlatformSettings
 from lumora.programs.domain.models import ProgramRef
-from lumora.services.connections.adapters.redis import owned_redis
+from lumora.infrastructure.clients.adapters.redis import owned_redis
 from lumora.services.identity.domain import Identity
 from lumora.services.verification.check_ports import CheckRunnerPolicy
 from lumora.services.verification.domain.models import CheckRequirement, VerificationSubject
