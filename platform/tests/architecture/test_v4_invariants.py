@@ -67,6 +67,35 @@ ZERO_TOLERANCE_IN_M0 = frozenset(
     }
 )
 
+# MIT Axiomatic Design (FR1..FR9 x DP1..DP9) strictly lower-triangular package ranks.
+# A package at rank i may ONLY import v4 packages at rank j <= i (never j > i).
+DSM_PACKAGE_RANKS: dict[str, int] = {
+    "lumora.sdk": 1,
+    "lumora.catalog": 2,
+    "lumora.resources": 3,
+    "lumora.operations": 4,
+    "lumora.programs": 5,
+    "lumora.programs.revisions": 6,
+    "lumora.connections": 7,
+    "lumora.budgets": 7,
+    "lumora.admissions": 7,
+    "lumora.admissions.subscriptions": 8,
+    "lumora.policy": 9,
+    "lumora.executions.gateway": 9,
+}
+
+# Uncoupled peers at the same rank that must NEVER import each other.
+UNCOUPLED_PEER_PAIRS: tuple[tuple[str, str], ...] = (
+    ("lumora.connections", "lumora.budgets"),
+)
+
+# Pre-existing v3 upper-triangular edges being removed in M2/M4 (must shrink to empty).
+LEGACY_DSM_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("platform/src/lumora/resources/domain/construction.py", "lumora.programs.domain.metadata"),
+    }
+)
+
 DOC_LINE_BUDGETS: dict[str, int] = {
     "docs/architecture/adr/README.md": 60,
     "docs/architecture/coordinator-programs/README.md": 25,
@@ -213,6 +242,81 @@ def test_active_markdown_relative_links_resolve():
             if not resolved.exists():
                 missing.append(f"{rel} -> {target}")
     assert not missing, "Broken relative Markdown links:\n" + "\n".join(missing)
+
+
+def _dsm_package_for(module_name: str) -> tuple[str, int] | None:
+    best: tuple[str, int] | None = None
+    for prefix, rank in DSM_PACKAGE_RANKS.items():
+        if module_name == prefix or module_name.startswith(prefix + "."):
+            if best is None or len(prefix) > len(best[0]):
+                best = (prefix, rank)
+    return best
+
+
+def test_v4_packages_obey_lower_triangular_dsm():
+    """Enforce MIT Axiomatic Design: zero upper-triangular or peer-coupled imports."""
+    lumora_root = SOURCE_ROOT / "lumora"
+    live_violations: set[tuple[str, str]] = set()
+    hard_violations: list[str] = []
+
+    for path in sorted(lumora_root.rglob("*.py")):
+        rel_mod = path.relative_to(SOURCE_ROOT).with_suffix("")
+        module_name = ".".join(rel_mod.parts)
+        if module_name.endswith(".__init__"):
+            module_name = module_name[:-9]
+        src_info = _dsm_package_for(module_name)
+        if src_info is None:
+            continue
+        src_pkg, src_rank = src_info
+        rel_path = path.relative_to(REPO_ROOT).as_posix()
+
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            imported: list[str] = []
+            if isinstance(node, ast.Import):
+                imported = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported = [node.module]
+
+            for target in imported:
+                # DP1/DP2 purity: lumora.sdk must never import any other lumora.* module.
+                if src_pkg == "lumora.sdk" and target.startswith("lumora.") and not (
+                    target == "lumora.sdk" or target.startswith("lumora.sdk.")
+                ):
+                    hard_violations.append(f"{rel_path}: lumora.sdk imports {target}")
+                    continue
+
+                dst_info = _dsm_package_for(target)
+                if dst_info is None:
+                    continue
+                dst_pkg, dst_rank = dst_info
+
+                if dst_rank > src_rank:
+                    live_violations.add((rel_path, target))
+                elif (src_pkg, dst_pkg) in UNCOUPLED_PEER_PAIRS or (
+                    dst_pkg,
+                    src_pkg,
+                ) in UNCOUPLED_PEER_PAIRS:
+                    hard_violations.append(
+                        f"{rel_path}: uncoupled peers {src_pkg} <-> {dst_pkg} ({target})"
+                    )
+
+    assert not hard_violations, (
+        "Axiomatic Design hard boundary violations:\n"
+        + "\n".join(f"  {item}" for item in sorted(hard_violations))
+    )
+
+    new_upper = sorted(live_violations - LEGACY_DSM_ALLOWLIST)
+    assert not new_upper, (
+        "Upper-triangular (coupled) DSM imports introduced (DP_i -> DP_j where j > i):\n"
+        + "\n".join(f"  {loc} -> {imp}" for loc, imp in new_upper)
+    )
+
+    stale_allowlist = sorted(LEGACY_DSM_ALLOWLIST - live_violations)
+    assert not stale_allowlist, (
+        "Removed legacy upper-triangular edge(s) must be pruned from LEGACY_DSM_ALLOWLIST:\n"
+        + "\n".join(f"  {loc} -> {imp}" for loc, imp in stale_allowlist)
+    )
 
 
 def test_ascii_diagrams_respect_width_and_spaces_only():

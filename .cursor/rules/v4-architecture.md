@@ -58,14 +58,22 @@ Applies to all Python, TypeScript, UI, Helm, integration, and Markdown changes.
   test files; delete tests covering only removed v3 internals and dead support
   helpers with zero `@pytest.mark.skip`, `xfail`, or orphaned fixtures.
 
-## Hexagonal & Ratchet Enforcement
+## Hexagonal, Axiomatic Design & Ratchet Enforcement
 
+- **MIT Axiomatic Design (Strictly Lower-Triangular Matrix):** Every milestone
+  step (`M1 -> M8`) and every future feature, module, or addition MUST preserve
+  the strictly lower-triangular `FR1..FR9 x DP1..DP9` Design Matrix in
+  `docs/architecture/README.md` (zero entries above the main diagonal):
+  `DP1/DP2 (sdk, catalog) <- DP3 (resources) <- DP4 (operations) <- DP5 (programs) <- DP6 (programs.revisions) <- DP7 (connections || budgets, admissions) <- DP8 (admissions.subscriptions) <- DP9 (policy, executions.gateway)`.
+  Never introduce an upward import (`DP_i -> DP_j` for `j > i`), never couple
+  uncoupled peers (`connections` <-> `budgets`), and attach any new FR/DP as an
+  uncoupled peer or strictly below the diagonal.
 - `lumora.sdk` has **zero** imports from `lumora.*` or external engine/provider SDKs.
 - Capability plugins import **ONLY** from `lumora.sdk` (and `lumora.sdk.testing`
   in tests); allowlisted bridge plugins (`human_review`, `verification`,
   `artifacts`, `adlc`) may also import narrow contracts from
   `lumora.services.{reviews,verification,artifacts}.contracts`.
-- `platform/tests/architecture/test_v4_invariants.py` enforces the shrinking
-  `(location, symbol)` ratchet, doc line budgets, and relative link checks.
-  Every milestone lands on `main`, migrates callers, executes its Deletion Gate,
-  and shrinks the ratchet toward `0` at `M8`.
+- `platform/tests/architecture/test_v4_invariants.py` enforces the lower-triangular
+  DSM import graph, the shrinking `(location, symbol)` ratchet, doc line budgets,
+  and relative link checks. Every milestone lands on `main`, migrates callers,
+  executes its Deletion Gate, and shrinks the ratchet toward `0` at `M8`.

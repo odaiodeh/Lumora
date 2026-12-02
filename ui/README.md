@@ -6,7 +6,7 @@
 > **Executions** Workbench, **Reviews** Inbox, and **Triggers** view, driven
 > 100% by schema pickers (`/api/resources?provides=`, `/api/callables?contract=`).
 > See [docs/plan.md](../docs/plan.md) for the `M7` cutover gate and
-> [docs/architecture/README.md](../docs/architecture/README.md#5-unified-ui-and-live-execution-experience).
+> [docs/architecture/README.md](../docs/architecture/README.md#6-unified-ui-and-live-execution-experience).
 
 ```text
   ┌────────────────────────────────────────────────────────────────────────┐

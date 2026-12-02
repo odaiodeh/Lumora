@@ -88,7 +88,45 @@ Concepts** and **3 Platform Records** ([ADR-0001](adr/0001-v4-program-model-and-
 
 ---
 
-## 3. Hexagonal Package Layout (`platform/src/lumora/`)
+## 3. MIT Axiomatic Design Matrix (`FR1..FR9 x DP1..DP9`)
+
+Lumora follows **MIT Axiomatic Design (Independence Axiom)**: the architecture
+MUST remain **strictly lower-triangular (decoupled)** — zero entries above the
+main diagonal, zero upward imports (`DP_i` may NEVER import `DP_j` where `j > i`),
+and zero circular coupling.
+
+```text
+  MIT AXIOMATIC DESIGN MATRIX (FR1..FR9 x DP1..DP9 — Strictly Lower-Triangular)
+  ─────────────────────────────────────────────────────────────────────────────
+  FR \ DP                             │ 1  2  3  4  5  6  7  8  9 │ Package(s)
+  ────────────────────────────────────┼───────────────────────────┼────────────────────
+  FR1  In-process & host ports        │ X  .  .  .  .  .  .  .  . │ lumora.sdk (@port)
+  FR2  Wire contracts & catalog       │ .  X  .  .  .  .  .  .  . │ lumora.sdk, catalog
+  FR3  Resources, DI stack & .probe() │ X  X  X  .  .  .  .  .  . │ lumora.resources
+  FR4  Operations, effects & mediate  │ X  X  X  X  .  .  .  .  . │ lumora.operations
+  FR5  ProgramRuntime & graph@1       │ .  X  .  X  X  .  .  .  . │ lumora.programs
+  FR6  Immutable lockfiles & drift    │ X  X  X  X  X  X  .  .  . │ programs.revisions
+  FR7  Admission, OAuth & micro-USD   │ .  X  X  X  X  X  X  .  . │ admissions/conn/bud
+  FR8  Cron/webhook/stream triggers   │ .  X  .  .  .  X  X  X  . │ admissions.subs
+  FR9  Trust, policy & zero-vault     │ X  X  X  X  X  X  X  X  X │ policy, gateway
+  ────────────────────────────────────┴───────────────────────────┴────────────────────
+  X = allowed dependency (j <= i)   . = FORBIDDEN (zero entries above main diagonal)
+  DP1 || DP2 and DP7a (connections) || DP7b (budgets) are uncoupled peers.
+```
+
+**Evolution Invariant (Every Step & Every Future Addition):**
+- Every migration milestone (`M1 -> M8`) and any future feature, module, or
+  extension MUST preserve this lower-triangular matrix.
+- Adding a new capability or `FR`/`DP` MUST either stay **uncoupled** (an
+  independent peer or plugin depending only on `lumora.sdk`) or attach cleanly
+  **below the diagonal** with zero upward back-edges into lower-ranked layers.
+- Mechanically enforced on every test run by
+  `test_v4_packages_obey_lower_triangular_dsm` in
+  [platform/tests/architecture/test_v4_invariants.py](../../platform/tests/architecture/test_v4_invariants.py).
+
+---
+
+## 4. Hexagonal Package Layout (`platform/src/lumora/`)
 
 ```text
   platform/src/lumora/
@@ -122,7 +160,7 @@ Concepts** and **3 Platform Records** ([ADR-0001](adr/0001-v4-program-model-and-
 
 ---
 
-## 4. End-to-End Execution & Zero-Vault Flow
+## 5. End-to-End Execution & Zero-Vault Flow
 
 ```text
   User / Trigger      Control Plane (CP)        Run Engine          Receiver
@@ -153,7 +191,7 @@ Concepts** and **3 Platform Records** ([ADR-0001](adr/0001-v4-program-model-and-
 
 ---
 
-## 5. Unified UI and Live Execution Experience
+## 6. Unified UI and Live Execution Experience
 
 ### Root Overview and Nested Execution Navigation
 
@@ -171,7 +209,7 @@ Concepts** and **3 Platform Records** ([ADR-0001](adr/0001-v4-program-model-and-
 
 ---
 
-## 6. Current `main` vs. v4-Final Target (`M0 -> M8`)
+## 7. Current `main` vs. v4-Final Target (`M0 -> M8`)
 
 | Area | Current `main` (v3 Baseline) | v4-Final Target (Frozen ADRs) | Cutover |
 | --- | --- | --- | --- |
@@ -186,7 +224,7 @@ Concepts** and **3 Platform Records** ([ADR-0001](adr/0001-v4-program-model-and-
 
 ---
 
-## 7. Architecture Acceptance Checklist
+## 8. Architecture Acceptance Checklist
 
 Migration is complete **only** when every clause below is verified on current source:
 
