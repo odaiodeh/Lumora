@@ -1,12 +1,12 @@
 """One composition of workflow authority for API submission and trusted tick admission."""
 
 from dataclasses import dataclass
-from importlib import import_module
 from typing import Any
 
 from pymongo.asynchronous.database import AsyncDatabase
 
 from lumora.bootstrap.settings.workflow_access_settings import WorkflowAccessSettings
+from lumora.services.access.adapters.crypto import FieldCipher
 from lumora.services.access.adapters.mongo.artifact_workflow_access import (
     MongoArtifactWorkflowRepository,
 )
@@ -22,7 +22,6 @@ from lumora.services.access.issuance import (
     ManagedCredentialOwner,
 )
 from lumora.services.artifacts.workflow_access import ArtifactWorkflowAccessService
-from lumora.services.auth.adapters.crypto import FieldCipher
 from lumora.services.reviews.access import ReviewAccessService
 from lumora.services.reviews.adapters.mongo.reviews import MongoReviewAccessRepository
 from lumora.services.verification.access import VerificationAccessService
@@ -57,10 +56,6 @@ class WorkflowAccessComponents:
                 database, FieldCipher(settings.credential_encryption_key.get_secret_value())
             )
             await material.initialize()
-            if settings.workflow_credential_directory is not None:
-                delivery = import_module(
-                    "lumora.services.access.adapters.workflow_credentials"
-                ).FileWorkflowCredentials(settings.workflow_credential_directory)
         reviews = None
         if settings.reviews_enabled:
             assert database is not None

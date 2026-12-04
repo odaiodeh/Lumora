@@ -1,1 +1,0 @@
-# Channel validation module

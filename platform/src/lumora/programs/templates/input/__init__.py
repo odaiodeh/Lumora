@@ -1,1 +1,0 @@
-"""Blueprint file input adapters."""

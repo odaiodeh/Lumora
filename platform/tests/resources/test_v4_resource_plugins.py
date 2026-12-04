@@ -33,22 +33,22 @@ from lumora.sdk import (
     SshTransport,
     get_host_port_metadata,
 )
-from plugins.auth.v4 import StaticBearerAuthConfig, StaticHeaderAuthConfig
-from plugins.mcp.v4 import McpServerConfig
-from plugins.openai_compatible.v4 import OpenAICompatibleChatConfig
-from plugins.openshift.v4 import OpenShiftToolSourceConfig
+from plugins.auth.plugin import StaticBearerAuthConfig, StaticHeaderAuthConfig
+from plugins.mcp.plugin import McpServerConfig
+from plugins.openai_compatible.plugin import OpenAICompatibleChatConfig
+from plugins.openshift.plugin import OpenShiftToolSourceConfig
 
 PLUGINS_ROOT = Path(__file__).resolve().parents[2] / "src/plugins"
 
 V4_PLUGIN_FILES = (
-    PLUGINS_ROOT / "auth/v4.py",
-    PLUGINS_ROOT / "openai/v4.py",
-    PLUGINS_ROOT / "openai_compatible/v4.py",
-    PLUGINS_ROOT / "gemini/v4.py",
-    PLUGINS_ROOT / "mcp/v4.py",
-    PLUGINS_ROOT / "retrieval/v4.py",
-    PLUGINS_ROOT / "ssh/v4.py",
-    PLUGINS_ROOT / "openshift/v4.py",
+    PLUGINS_ROOT / "auth/plugin.py",
+    PLUGINS_ROOT / "openai/plugin.py",
+    PLUGINS_ROOT / "openai_compatible/plugin.py",
+    PLUGINS_ROOT / "gemini/plugin.py",
+    PLUGINS_ROOT / "mcp/plugin.py",
+    PLUGINS_ROOT / "retrieval/plugin.py",
+    PLUGINS_ROOT / "ssh/plugin.py",
+    PLUGINS_ROOT / "openshift/plugin.py",
 )
 
 

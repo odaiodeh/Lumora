@@ -1,1 +1,0 @@
-# Cycle validation module

@@ -1,14 +1,27 @@
 """Bind review occurrences to accepted application executions through public service ports."""
 
+from typing import Protocol
+
+from pydantic import JsonValue
+
+from lumora.executions.domain.models import ExecutionRecord
 from lumora.executions.ports import ExecutionError, ExecutionMissing
-from lumora.executions.service import ExecutionService
 from lumora.services.identity.domain import Identity
 from lumora.services.reviews.domain.models import ReviewRecord
 from lumora.services.reviews.ports import ReviewMissing, ReviewUnavailable
 
 
+class ExecutionServicePort(Protocol):
+    async def get(self, execution_id: str, owner: Identity) -> ExecutionRecord: ...
+    async def children(self, execution_id: str, owner: Identity) -> list[ExecutionRecord]: ...
+    async def is_active(self, execution_id: str, owner: Identity) -> bool: ...
+    async def send(
+        self, execution_id: str, name: str, data: JsonValue, owner: Identity
+    ) -> None: ...
+
+
 class ExecutionReviews:
-    def __init__(self, executions: ExecutionService) -> None:
+    def __init__(self, executions: ExecutionServicePort) -> None:
         self._executions = executions
 
     async def active(self, execution_id: str, root_execution_id: str, owner: Identity) -> bool:

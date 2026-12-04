@@ -8,7 +8,6 @@ from pydantic import Field, JsonValue, model_validator
 from lumora.executions.domain.access import WorkflowAccessApproval
 from lumora.executions.domain.budgets import WorkLimits
 from lumora.executions.domain.context import ExecutionContext
-from lumora.executions.domain.preferences import ExecutionProfileCatalog
 from lumora.models import Model
 from lumora.programs.domain.models import BodyPath, ProgramRef
 from lumora.services.identity.domain import Identity
@@ -63,7 +62,6 @@ class ExecutionRecord(Model):
     inputs: JsonValue
     context: ExecutionContext
     work_limits: WorkLimits | None = None
-    admitted_profiles: ExecutionProfileCatalog | None = None
     workflow_access_approval: WorkflowAccessApproval | None = None
     location: str = ""
     phase: ExecutionPhase = ExecutionPhase.SUBMITTING

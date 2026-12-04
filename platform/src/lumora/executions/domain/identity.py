@@ -17,9 +17,6 @@ def request_digest(record: ExecutionRecord) -> str:
         if record.workflow_access_approval
         else None,
         "work_limits": record.work_limits.model_dump(mode="json") if record.work_limits else None,
-        "admitted_profiles": record.admitted_profiles.model_dump(mode="json")
-        if record.admitted_profiles
-        else None,
         "inputs": record.inputs,
         "session_id": record.session_id,
         "parent_execution_id": record.parent_execution_id,

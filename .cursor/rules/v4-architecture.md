@@ -46,17 +46,15 @@ Applies to all Python, TypeScript, UI, Helm, integration, and Markdown changes.
   env, params, or logs, use floating-point monetary budgets, auto-retry
   `Effects.UNSAFE` without affirmative `RE-10` `PRE_DISPATCH` proof, or build
   dual wire readers / compatibility aliases / dead fallback paths.
-- At every Deletion Gate (`M2`–`M8`), run a dead-code sweep across touched
-  Python (`platform/src/`, `platform/tests/`) and UI (`ui/client/src/`) trees
-  and delete unimported modules, orphaned routes, unused exports, and dead
-  fixtures/Helm keys in the same milestone.
-- Handle existing tests (`platform/tests/`, `ui/tests/`) under a strict 3-bucket
-  rule: keep retained-service tests green; port proven product-behavior tests
+- At every milestone (`M3`–`M8`), run a dead-code sweep across touched Python
+  (`platform/src/`, `platform/tests/`) and UI (`ui/client/src/`) trees and delete
+  unimported modules, orphaned routes, unused exports, and dead fixtures/Helm keys.
+- Clean-slate v4 test discipline: legacy v3 layers and v3-only tests were purged
+  after `M2` (preserved in git at tag `v3-reference`). Keep retained-service tests
+  and landed v4 tests green at every milestone, cover proven product behaviors
   (C5/C6/C7, ADLC file/Git completion, exact-subject Human Review, Temporal
-  recovery, placement/cleanup, `test_boundaries.py` purity checks, browser
-  journeys) to v4 contracts and `lumora.sdk.testing` BEFORE deleting their v3
-  test files; delete tests covering only removed v3 internals and dead support
-  helpers with zero `@pytest.mark.skip`, `xfail`, or orphaned fixtures.
+  recovery, placement/cleanup, browser journeys) with fresh v4 tests as `M3`–`M8`
+  land, and allow zero `@pytest.mark.skip`, `xfail`, or orphaned fixtures.
 
 ## Hexagonal, Axiomatic Design & Ratchet Enforcement
 
@@ -74,6 +72,5 @@ Applies to all Python, TypeScript, UI, Helm, integration, and Markdown changes.
   `artifacts`, `adlc`) may also import narrow contracts from
   `lumora.services.{reviews,verification,artifacts}.contracts`.
 - `platform/tests/architecture/test_v4_invariants.py` enforces the lower-triangular
-  DSM import graph, the shrinking `(location, symbol)` ratchet, doc line budgets,
-  and relative link checks. Every milestone lands on `main`, migrates callers,
-  executes its Deletion Gate, and shrinks the ratchet toward `0` at `M8`.
+  DSM import graph, the empty (`0`) forbidden-symbol ratchet, doc line budgets,
+  and relative link checks. Never reintroduce any legacy v3 symbol or allowlist.

@@ -451,7 +451,7 @@ async def test_nominal_port_subtype_root_request_and_real_tier2_rejection():
 
     from lumora.catalog.loader import canonical_manifest_bytes
     from lumora.sdk import ManifestResource, PluginManifest, TrustTier
-    from plugins.auth.v4 import V4_PLUGIN as AUTH_PLUGIN
+    from plugins.auth.plugin import PLUGIN as AUTH_PLUGIN
 
     key = b"tier2-test-key"
 

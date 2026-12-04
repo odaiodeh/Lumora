@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 from pymongo.asynchronous.database import AsyncDatabase
 
-from lumora.bootstrap.settings.plugins import DEFAULT_V4_PLUGINS
+from lumora.bootstrap.settings.plugins import DEFAULT_PLUGINS
 from lumora.catalog import Catalog
 from lumora.resources.adapters.http_pool import DestinationPolicy, HttpxClientPool
 from lumora.resources.adapters.mongo_store import MongoResourceStore
@@ -33,14 +33,14 @@ class V4ResourceServices:
     host_ports: Mapping[str, object]
 
 
-def build_v4_catalog(modules: Iterable[str] = DEFAULT_V4_PLUGINS) -> Catalog:
+def build_v4_catalog(modules: Iterable[str] = DEFAULT_PLUGINS) -> Catalog:
     """Load and validate all installed Tier-1 v4 Plugin manifests."""
     catalog = Catalog()
     for module_name in dict.fromkeys(modules):
         module = import_module(module_name)
-        plugin = getattr(module, "V4_PLUGIN", None)
+        plugin = getattr(module, "PLUGIN", None)
         if not isinstance(plugin, Plugin):
-            raise ValueError(f"v4 plugin module {module_name!r} does not export V4_PLUGIN")
+            raise ValueError(f"Plugin module {module_name!r} does not export PLUGIN")
         catalog.register_plugin(plugin)
     catalog.validate()
     return catalog
@@ -51,7 +51,7 @@ async def compose_v4_resources(
     *,
     database: AsyncDatabase[dict[str, Any]] | None = None,
     encryption_key: str | None = None,
-    plugin_modules: Iterable[str] = DEFAULT_V4_PLUGINS,
+    plugin_modules: Iterable[str] = DEFAULT_PLUGINS,
     destination_policy: DestinationPolicy | None = None,
     http_transport: httpx.AsyncBaseTransport | None = None,
     sandbox_ssh_enabled: bool = False,

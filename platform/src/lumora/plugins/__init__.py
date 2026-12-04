@@ -1,1 +1,0 @@
-"""Installed-element discovery adapters."""

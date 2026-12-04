@@ -8,8 +8,6 @@ from pydantic import AfterValidator, AwareDatetime, Field, JsonValue, model_vali
 
 from lumora.executions.domain.access import WorkflowAccess
 from lumora.executions.domain.budgets import WorkLimits
-from lumora.executions.domain.placement import PreparedProgramPlacement
-from lumora.executions.domain.preferences import ExecutionProfileCatalog
 from lumora.json_values import portable_json
 from lumora.models import Model
 from lumora.programs.domain.models import ProgramRef
@@ -30,8 +28,6 @@ class PreparedExecution(Model):
     location: str = ""
     content_digest: str = ""
     work_limits: WorkLimits | None = None
-    admitted_profiles: ExecutionProfileCatalog | None = None
-    placement: PreparedProgramPlacement | None = None
 
     @model_validator(mode="after")
     def validate_digest(self) -> Self:
@@ -40,13 +36,6 @@ class PreparedExecution(Model):
             value = {"location": self.location, "request": value}
         if self.work_limits is not None:
             value = {"work_limits": self.work_limits.model_dump(mode="json"), "prepared": value}
-        if self.admitted_profiles is not None:
-            value = {
-                "admitted_profiles": self.admitted_profiles.model_dump(mode="json"),
-                "prepared": value,
-            }
-        if self.placement is not None:
-            value = {"placement": self.placement.model_dump(mode="json"), "prepared": value}
         canonical = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
         digest = hashlib.sha256(canonical.encode()).hexdigest()
         if self.content_digest and self.content_digest != digest:
@@ -59,16 +48,10 @@ class AdmittedExecutionSettings(Model):
     """Safe settings frozen during admission; excludes the adapter payload."""
 
     work_limits: WorkLimits | None = None
-    admitted_profiles: ExecutionProfileCatalog | None = None
-    placement: PreparedProgramPlacement | None = None
 
     @classmethod
     def from_prepared(cls, prepared: PreparedExecution) -> Self:
-        return cls(
-            work_limits=prepared.work_limits,
-            admitted_profiles=prepared.admitted_profiles,
-            placement=prepared.placement,
-        )
+        return cls(work_limits=prepared.work_limits)
 
 
 class StartExecution(Model):

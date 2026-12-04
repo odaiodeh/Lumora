@@ -251,23 +251,17 @@ async def test_production_create_app_v4_resources_crud_secrets_probe_and_two_own
             raise HTTPException(status_code=401, detail="Authentication required")
         return Identity.user(user)
 
-    class _DummyExecutions:
-        async def close(self) -> None:
-            return None
-
     async with compose_v4_resources(
         encryption_key="production-test-secret-key",
         destination_policy=DestinationPolicy(allowed_hosts=frozenset({"api.openai.com"})),
         http_transport=httpx.MockTransport(mock_handler),
     ) as v4:
         app = create_app(
-            programs=object(),  # type: ignore[arg-type]
-            executions=_DummyExecutions(),  # type: ignore[arg-type]
             authenticate=authenticate,
-            v4_catalog=v4.catalog,
-            v4_resources=v4.library,
-            v4_resource_probe=v4.probe,
-            v4_host_ports=v4.host_ports,
+            catalog=v4.catalog,
+            resources=v4.library,
+            resource_probe=v4.probe,
+            host_ports=v4.host_ports,
         )
 
         # Verify production OpenAPI exposes v4 ?provides= and probe routes!

@@ -33,9 +33,9 @@ Use the current Lumora name, lowercase checkout path, and plugins namespace. His
 Follow the strictly lower-triangular build and cutover sequence tracked in `docs/plan.md` (M0 Freeze & Hygiene [DONE] -> M1 SDK & Catalog [DP1||DP2] -> M2 Resources [DP3] -> M3 Operations & RE-10 [DP4] -> M4 Programs, `lumora.graph@1`, RevisionManifest & Big Delete Gate [DP5->DP6] -> M5 Admission, My Connections & ExecutionBudget [DP7] -> M6 Ingress, Policy, Zero-Vault & RE-09 [DP8->DP9] -> M7 1:1 Product UI -> M8 Remote Matrix & Release Acceptance).
 
 Keep one active milestone step in `docs/plan.md`. Enforce three non-negotiable cutover rules:
-- In-place layer-by-layer replacement on main: land the new layer, migrate callers, execute that milestone’s Hard Deletion Gate, and keep CI green.
-- Port proven product behavior (C5/C6/C7, file/Git completion, exact-subject Human Review, ADLC journeys) to v4 conformance tests BEFORE deleting its v3 host.
-- Maintain `platform/tests/architecture/test_v4_invariants.py` with a shrinking `(location, symbol)` forbidden-pattern ratchet and zero upper-triangular DSM imports (reaching 0 legacy debt at M8).
+- Clean-slate v4 build on main: legacy v3 layers (`lumora/elements/`, v3 graph/coordinator hosts, v3 plugins, legacy resource/auth/scheduling/interaction stores) were purged after M2 with full reference history preserved at git tag `v3-reference` (`git show v3-reference:<path>`).
+- Keep retained v4 services (`artifacts`, `reviews`, `verification`, `sessions`, `sharing`, `identity`, `reporting`, `tracing`, `administration`, `WorkBudget`) and all v4 tests green at every milestone, and build fresh v4 conformance tests for proven product behaviors (C5/C6/C7, file/Git completion, exact-subject Human Review, ADLC journeys) as `M3`–`M8` land.
+- Keep `platform/tests/architecture/v4_ratchet_baseline.json` empty (`0` forbidden legacy refs) and `LEGACY_DSM_ALLOWLIST` empty (`0` upper-triangular edges) permanently across `M3`–`M8`.
 
 Continue beyond intermediate checkpoints until the agreed v4-Final platform and operational scope is verified (respecting the explicit escalation gates in Section 12).
 
@@ -147,10 +147,10 @@ Keep UI semantics in application contracts; maintain accessible status labels, c
 Design tests with the same hexagonal ownership as production code:
 - Run `platform/tests/architecture/test_v4_invariants.py` and `platform/tests/architecture/test_boundaries.py` (layering, lower-triangular DSM import graph, SDK purity, forbidden-symbol ratchet, doc line/link budgets, ASCII width) continuously.
 - Run focused unit/domain/application/adapter/contract tests per step (including LIFO teardown, ShapeRules, OAuth refresh concurrency/fencing, atomic budget races, replay determinism, and `PRE_DISPATCH` vs `UNKNOWN` delivery).
-- Handle existing tests (`platform/tests/` and `ui/tests/`) under a strict 3-bucket rule—never silently drop behavioral coverage and never leave skipped/dead tests behind:
-  1. Keep retained-service tests (artifacts, reviews, verification, sessions, sharing, identity, reporting, tracing, administration, `WorkBudget`) green at every milestone.
-  2. Port proven product-behavior tests (C5/C6/C7, ADLC file/Git completion, exact-subject Human Review, Temporal recovery, placement/cleanup, `test_boundaries.py` purity checks, and browser journeys) onto v4 contracts and `lumora.sdk.testing` BEFORE deleting their v3 test files in the same Deletion Gate.
-  3. Delete tests that only cover removed v3 internals (and their dead helpers in `platform/tests/support/` and `ui/tests/`) at each Deletion Gate—zero `@pytest.mark.skip`, `xfail`, or orphaned test fixtures.
+- Handle tests (`platform/tests/` and `ui/tests/`) cleanly with zero skipped or dead tests:
+  1. Keep retained-service tests (`artifacts`, `reviews`, `verification`, `sessions`, `sharing`, `identity`, `reporting`, `tracing`, `administration`, `WorkBudget`) and all landed v4 (`sdk`, `catalog`, `resources`, `architecture`) tests green at every milestone.
+  2. When building `M3`–`M8`, write fresh v4 conformance tests (referencing git tag `v3-reference` for behavioral edge cases) covering C5/C6/C7, ADLC file/Git completion, exact-subject Human Review, Temporal recovery, placement/cleanup, and browser journeys.
+  3. Never leave `@pytest.mark.skip`, `xfail`, orphaned fixtures, or dead test helpers behind.
 - Adversarial Review Gate (required once at the end of every milestone M1–M8, after all milestone tests, Deletion Gate, and dead-code sweeps pass):
   - Launch a read-only `delegate_task` on **Astra 6.2 (High)** as the independent reviewer (or **Opus 5.5 (High)** if this thread itself is running on Astra 6.2).
   - Have the reviewer audit the milestone `git diff` and test output strictly against ADR-0001..0003 clauses, the 9x9 lower-triangular DSM, SOLID/hexagonal boundaries, concurrency/security invariants, 3-bucket test parity, zero backward-compatibility shims, and zero dead code, returning `BLOCKING` vs `NON-BLOCKING` findings without editing files.
@@ -162,10 +162,9 @@ Design tests with the same hexagonal ownership as production code:
 
 Lumora is a fresh platform: zero backward compatibility, zero permanent parallel systems, zero dual wire readers, zero format converters, zero import aliases, and zero dead code.
 
-At each milestone’s Deletion Gate (M2–M8):
-- Migrate callers, verify the replacement, and delete superseded code, tests, API routes, UI components, fixtures, and Helm/env settings in the same milestone.
+At each milestone (`M3`–`M8`):
 - Run an explicit dead-code sweep across touched Python (`platform/src/`, `platform/tests/`) and UI (`ui/client/src/`) trees—removing unimported modules, orphaned routes, unused symbols/exports, and obsolete helpers—and perform a full-repo dead-code audit at M8.
-- Shrink `platform/tests/architecture/v4_ratchet_baseline.json` and `LEGACY_DSM_ALLOWLIST` to match deletions (reaching empty / 0 entries at M8) and prune matching legacy sections from `docs/program-platform-development.md` and `.cursor/skills/`.
+- Keep `platform/tests/architecture/v4_ratchet_baseline.json` (`0`) and `LEGACY_DSM_ALLOWLIST` (`0`) permanently empty, and prune remaining legacy sections from `docs/program-platform-development.md`, UI (`M7`), and `.cursor/skills/`.
 
 Maintain strictly within line limits (verified by test):
 - `docs/architecture/adr/README.md` (<=60 lines) and immutable ADR-0001..0003

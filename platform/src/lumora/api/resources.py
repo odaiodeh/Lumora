@@ -1,76 +1,244 @@
-"""Remaining legacy resource sub-routes (snapshot & builtin configuration) retained until M4."""
+"""v4 FastAPI router for UUID Resources, ?provides=<Port> discovery, and .probe() (DP3, K-12)."""
 
-from typing import Annotated, Any
+from collections.abc import Mapping
+from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from lumora.api.dependencies import (
-    HumanPrincipal,
-    authenticated,
-    get_resource_snapshots,
-    get_resources,
-    human_principal,
+from lumora.api.dependencies import HttpServices, authenticated, get_services
+from lumora.catalog import Catalog, TrustTierViolationError, UnknownDescriptorError
+from lumora.resources.library import ResourceLibraryPage, ResourceLibraryService
+from lumora.resources.probe import ResourceProbeService
+from lumora.resources.records import (
+    CyclicResourceError,
+    DestinationDeniedError,
+    ResourceAccessError,
+    ResourceDagError,
+    ResourceInUseError,
+    ResourceNotFoundError,
+    ResourcePortMismatchError,
+    ResourceProbeUnsupportedError,
+    ResourcePublicView,
+    ResourceValidationError,
+    ResourceVersionConflictError,
 )
-from lumora.elements.construction.snapshots import ResourceSelection, SavedResourceResolver
-from lumora.resources.authoring import ResourceAuthoringService
-from lumora.resources.domain.builtins import BuiltinUserConfig
-from lumora.resources.domain.bundles import ElementBundle
-from lumora.resources.domain.categories import ResourceCategory
+from lumora.sdk import ProbeResult
 from lumora.services.identity.domain import Identity
 
-router = APIRouter(prefix="/api/resources", tags=["resources-legacy"], include_in_schema=False)
-type Caller = Annotated[Identity, Depends(authenticated)]
-type Service = Annotated[ResourceAuthoringService, Depends(get_resources)]
+
+class CreateV4ResourceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type_key: str = Field(alias="type", min_length=1)
+    name: str = Field(min_length=1)
+    config: dict[str, JsonValue] = Field(default_factory=dict)
 
 
-class ConfigureBuiltin(BaseModel):
+class UpdateV4ResourceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     config: dict[str, JsonValue]
-    expected_version: int | None = Field(default=None, ge=0)
+    name: str | None = Field(default=None, min_length=1)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
-@router.post("/snapshot", response_model=ElementBundle)
-async def resource_snapshot(
-    selection: ResourceSelection,
-    principal: Annotated[HumanPrincipal, Depends(human_principal)],
-    service: Annotated[SavedResourceResolver, Depends(get_resource_snapshots)],
-) -> ElementBundle:
-    return await service.bundle(selection, principal.owner)
+class ProbeInlineResourceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type_key: str = Field(alias="type", min_length=1)
+    config: dict[str, JsonValue] = Field(default_factory=dict)
+    timeout_seconds: float = Field(default=10.0, gt=0, le=60.0)
 
 
-@router.get("/schema/{category}/{type_key}")
-async def resource_schema(
-    category: ResourceCategory, type_key: str, service: Service
-) -> dict[str, Any]:
-    return service.schema(category, type_key)
+def _owner_key(caller: Identity) -> str:
+    """Canonical owner key distinguishing users from teams with identical IDs."""
+    return f"{caller.type.value}:{caller.id}"
 
 
-@router.get("/{rid}/configuration", response_model=BuiltinUserConfig | None)
-async def get_configuration(rid: str, caller: Caller, service: Service) -> BuiltinUserConfig | None:
-    return await service.configuration(rid, caller)
+def _translate_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, ResourceNotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, (ResourceAccessError, TrustTierViolationError, DestinationDeniedError)):
+        return HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, (ResourceVersionConflictError, ResourceInUseError)):
+        return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(
+        exc,
+        (
+            UnknownDescriptorError,
+            ResourceValidationError,
+            ResourcePortMismatchError,
+            CyclicResourceError,
+            ResourceProbeUnsupportedError,
+            ResourceDagError,
+            ValueError,
+        ),
+    ):
+        return HTTPException(status_code=422, detail=str(exc))
+    raise exc
 
 
-@router.get("/{rid}/configuration-schema")
-async def configuration_schema(rid: str, caller: Caller, service: Service) -> dict[str, Any]:
-    return await service.configuration_schema(rid, caller)
+def _require_catalog(services: Annotated[HttpServices, Depends(get_services)]) -> Catalog:
+    if services.catalog is None:
+        raise HTTPException(status_code=503, detail="Catalog is not configured")
+    return services.catalog
 
 
-@router.patch("/{rid}/configuration", response_model=BuiltinUserConfig)
-async def configure_builtin(
-    rid: str, request: ConfigureBuiltin, caller: Caller, service: Service
-) -> BuiltinUserConfig:
-    return await service.configure(
-        rid, caller, config=request.config, expected_version=request.expected_version
-    )
+def _require_library(
+    services: Annotated[HttpServices, Depends(get_services)],
+) -> ResourceLibraryService:
+    if services.resources is None:
+        raise HTTPException(status_code=503, detail="Resource library is not configured")
+    return services.resources
 
 
-@router.delete("/{rid}/configuration", status_code=204)
-async def reset_configuration(
-    rid: str,
+def _require_probe(
+    services: Annotated[HttpServices, Depends(get_services)],
+) -> ResourceProbeService:
+    if services.resource_probe is None:
+        raise HTTPException(status_code=503, detail="Resource probe service is not configured")
+    return services.resource_probe
+
+
+def _get_host_ports(
+    services: Annotated[HttpServices, Depends(get_services)],
+) -> Mapping[str, object]:
+    return services.host_ports or {}
+
+
+router = APIRouter(prefix="/api/resources", tags=["resources"])
+type Caller = Annotated[Identity, Depends(authenticated)]
+
+
+@router.get("", response_model=ResourceLibraryPage)
+async def list_v4_resources(
     caller: Caller,
-    service: Service,
-    expected_version: Annotated[int | None, Query(ge=0)] = None,
+    library: Annotated[ResourceLibraryService, Depends(_require_library)],
+    provides: str | None = None,
+    type_key: Annotated[str | None, Query(alias="type")] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 50,
+) -> ResourceLibraryPage:
+    try:
+        return await library.list(
+            _owner_key(caller),
+            provides=provides,
+            type_key=type_key,
+            offset=offset,
+            limit=limit,
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from None
+
+
+@router.get("/types")
+async def list_v4_resource_types(
+    catalog: Annotated[Catalog, Depends(_require_catalog)],
+    provides: str | None = None,
+) -> list[dict[str, JsonValue]]:
+    try:
+        descriptors = (
+            catalog.resources_providing(provides) if provides is not None else catalog.resources()
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from None
+    return [desc.model_dump(mode="json") for desc in descriptors]
+
+
+@router.post("", response_model=ResourcePublicView, status_code=201)
+async def create_v4_resource(
+    body: CreateV4ResourceRequest,
+    caller: Caller,
+    library: Annotated[ResourceLibraryService, Depends(_require_library)],
+) -> ResourcePublicView:
+    try:
+        return await library.create(
+            _owner_key(caller),
+            type_key=body.type_key,
+            name=body.name,
+            config=body.config,
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from None
+
+
+@router.post("/probe", response_model=ProbeResult)
+async def probe_v4_inline(
+    body: ProbeInlineResourceRequest,
+    caller: Caller,
+    probe_service: Annotated[ResourceProbeService, Depends(_require_probe)],
+    host_ports: Annotated[Mapping[str, object], Depends(_get_host_ports)],
+) -> ProbeResult:
+    try:
+        return await probe_service.probe_config(
+            body.type_key,
+            body.config,
+            owner_id=_owner_key(caller),
+            host_ports=host_ports,
+            timeout_seconds=body.timeout_seconds,
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from None
+
+
+@router.get("/{resource_id}", response_model=ResourcePublicView)
+async def get_v4_resource(
+    resource_id: UUID,
+    caller: Caller,
+    library: Annotated[ResourceLibraryService, Depends(_require_library)],
+) -> ResourcePublicView:
+    try:
+        return await library.get(resource_id, owner_id=_owner_key(caller))
+    except Exception as exc:
+        raise _translate_error(exc) from None
+
+
+@router.put("/{resource_id}", response_model=ResourcePublicView)
+async def update_v4_resource(
+    resource_id: UUID,
+    body: UpdateV4ResourceRequest,
+    caller: Caller,
+    library: Annotated[ResourceLibraryService, Depends(_require_library)],
+) -> ResourcePublicView:
+    try:
+        return await library.update(
+            resource_id,
+            _owner_key(caller),
+            config=body.config,
+            name=body.name,
+            expected_version=body.expected_version,
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from None
+
+
+@router.delete("/{resource_id}", status_code=204)
+async def delete_v4_resource(
+    resource_id: UUID,
+    caller: Caller,
+    library: Annotated[ResourceLibraryService, Depends(_require_library)],
+    expected_version: Annotated[int | None, Query(ge=1)] = None,
 ) -> Response:
-    await service.reset_configuration(rid, caller, expected_version=expected_version)
+    try:
+        await library.delete(resource_id, _owner_key(caller), expected_version=expected_version)
+    except Exception as exc:
+        raise _translate_error(exc) from None
     return Response(status_code=204)
+
+
+@router.post("/{resource_id}/probe", response_model=ProbeResult)
+async def probe_v4_saved(
+    resource_id: UUID,
+    caller: Caller,
+    probe_service: Annotated[ResourceProbeService, Depends(_require_probe)],
+    host_ports: Annotated[Mapping[str, object], Depends(_get_host_ports)],
+    timeout_seconds: Annotated[float, Query(gt=0, le=60.0)] = 10.0,
+) -> ProbeResult:
+    try:
+        return await probe_service.probe_saved(
+            resource_id,
+            owner_id=_owner_key(caller),
+            host_ports=host_ports,
+            timeout_seconds=timeout_seconds,
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from None

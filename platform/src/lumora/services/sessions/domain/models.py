@@ -2,9 +2,21 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from lumora.resources.domain.construction import BlueprintExecutionStats
 from lumora.services.reporting.domain.models import GroupedCount
 from lumora.services.sessions.domain.status import SessionStatus
+
+
+class BlueprintExecutionStats(BaseModel):
+    """Pre-aggregated execution statistics returned by session analytics repositories."""
+
+    blueprint_id: str
+    total_runs: int = 0
+    completed_runs: int = 0
+    failed_runs: int = 0
+    active_runs: int = 0
+    last_run: datetime | None = None
+    avg_duration_ms: float | None = None
+    users: list[str] = Field(default_factory=list)
 
 
 class TimeSeriesPoint(BaseModel):

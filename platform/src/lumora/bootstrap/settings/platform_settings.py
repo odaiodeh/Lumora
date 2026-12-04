@@ -28,7 +28,6 @@ from lumora.executions.domain.profile_access import ProfileAccessPolicy
 from lumora.services.identity.domain import Identity
 from lumora.services.verification.domain.models import VerifierId
 from lumora.services.verification.program_checks import ProgramCheckConfiguration
-from plugins.github_actions.github_config import GitHubCheckConfiguration
 
 
 class StorageKind(StrEnum):
@@ -99,7 +98,6 @@ class PlatformSettings(WorkflowAccessSettings):
     verification_authorities: dict[VerifierId, VerificationAuthorityConfig] = Field(
         default_factory=dict, max_length=32
     )
-    github_checks: dict[str, GitHubCheckConfiguration] = Field(default_factory=dict, max_length=32)
     program_checks: dict[str, ProgramCheckConfiguration] = Field(
         default_factory=dict, max_length=32
     )
@@ -124,11 +122,6 @@ class PlatformSettings(WorkflowAccessSettings):
             )
         if self.event_sources_enabled and self.storage != StorageKind.MONGO:
             raise ValueError("Program event sources require durable Mongo storage")
-        if (
-            self.workflow_credential_directory is not None
-            and not self.recoverable_credential_issuance
-        ):
-            raise ValueError("Managed delivery requires recoverable credential issuance")
         if self.recoverable_credential_issuance:
             if self.storage != StorageKind.MONGO or not (
                 self.reviews_enabled or self.verification_enabled or self.artifact_workflow_enabled
@@ -147,17 +140,12 @@ class PlatformSettings(WorkflowAccessSettings):
             if (
                 self.verification_policies
                 or self.verification_authorities
-                or self.github_checks
                 or self.program_checks
             ):
                 raise ValueError("Verification policies/authorities require verification services")
         elif self.storage != StorageKind.MONGO:
             raise ValueError("Verification requires durable Mongo application records")
-        if self.github_checks.keys() & self.program_checks.keys():
-            raise ValueError("Check runner names must be unique across installed adapters")
-        bindings = [
-            (binding.policy, bool(binding.report_names)) for binding in self.github_checks.values()
-        ] + [(binding.policy, True) for binding in self.program_checks.values()]
+        bindings = [(binding.policy, True) for binding in self.program_checks.values()]
         internal_verifiers = {policy.verifier for policy, _ in bindings}
         if internal_verifiers & self.verification_authorities.keys():
             raise ValueError(

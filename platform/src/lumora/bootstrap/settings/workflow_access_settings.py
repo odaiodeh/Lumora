@@ -1,15 +1,36 @@
-"""Shared trusted control-plane access policy; ordinary receivers need only their source."""
+"""Control-plane storage and workflow-access policy settings (ADR-0002 Zero-Vault)."""
 
 from base64 import b64decode
 
-from pydantic import Field
+from pydantic import AliasChoices, Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from lumora.bootstrap.settings.receiver_settings import ReceiverSettings
 from lumora.services.reviews.contracts import ReviewPolicy
 from lumora.services.verification.models import VerificationPolicy
 
 
-class WorkflowAccessSettings(ReceiverSettings):
+class WorkflowAccessSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="LUMORA_", extra="ignore", populate_by_name=True, hide_input_in_errors=True
+    )
+    mongo_uri: SecretStr = Field(
+        default=SecretStr("mongodb://localhost:27017"),
+        validation_alias=AliasChoices("LUMORA_MONGO_URI", "MONGO_URI"),
+    )
+    mongo_database: str = Field(
+        default="lumora",
+        validation_alias=AliasChoices("LUMORA_MONGO_DATABASE", "MONGO_DATABASE"),
+    )
+    redis_url: SecretStr = Field(
+        default=SecretStr("redis://localhost:6379/0"),
+        validation_alias=AliasChoices("LUMORA_REDIS_URL", "REDIS_URL"),
+    )
+    credential_encryption_key: SecretStr = Field(
+        default=SecretStr(""),
+        validation_alias=AliasChoices(
+            "LUMORA_CREDENTIAL_ENCRYPTION_KEY", "CREDENTIAL_ENCRYPTION_KEY"
+        ),
+    )
     reviews_enabled: bool = False
     verification_enabled: bool = False
     artifact_workflow_enabled: bool = False

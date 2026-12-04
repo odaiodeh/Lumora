@@ -6,13 +6,13 @@ is superseded; finish zero of C8–C10 against Program v13.
 
 ## Cutover Discipline
 
-1. **In-place on `main`:** Land the new layer, migrate callers, execute that
-   milestone's Hard Deletion Gate in the same milestone, and keep CI green.
-2. **Shrinking ratchet:** `platform/tests/architecture/test_v4_invariants.py`
-   tracks forbidden legacy `(location, symbol)` refs (`676 -> 615`,
-   `LEGACY_DSM_ALLOWLIST == 0`); it MUST reach **zero** at `M8`.
-3. **Port before delete:** C5/C6/C7, file/Git completion, exact-subject Human
-   Review, and ADLC journeys MUST pass on v4 before `M4` deletes v3 hosts.
+1. **Clean-slate v4 on `main`:** Legacy v3 Python layers were purged after `M2`
+   (preserved at git tag `v3-reference`); `M3 -> M8` builds cleanly on v4.
+2. **Zero-ratchet invariant:** `platform/tests/architecture/test_v4_invariants.py`
+   enforces `v4_ratchet_baseline.json == {}` (`0`) and `LEGACY_DSM_ALLOWLIST == 0`.
+3. **Behavioral parity:** Cover C5/C6/C7, file/Git completion, exact-subject Human
+   Review, and ADLC journeys with fresh v4 tests as `M3 -> M8` land (using
+   `git show v3-reference:<path>` for historical edge-case reference).
 
 ```text
   [DONE] M0 -> M1 (DP1||2) -> M2 (DP3) ──▶ [NEXT] M3 (DP4+RE10) ──▶ M4 (DP5+6)
@@ -26,11 +26,12 @@ is superseded; finish zero of C8–C10 against Program v13.
   -> `infrastructure/clients`, seeded `test_v4_invariants.py` ratchet & RE-09/RE-10 specs.
 - **`M1` — SDK & Catalog (`DP1 || DP2`):** Pure `lumora/sdk/` + `lumora/catalog/`
   (Tier-1/Tier-2 loader, `ShapeRuleEngine`, `ContractAdapterEngine`). Passed review gate.
-- **`M2` — Resources & Probes (`DP3`):** `lumora/resources/` (`ResourceDagBuilder`,
+- **`M2` + Legacy Purge (`DP3`):** `lumora/resources/` (`ResourceDagBuilder`,
   `ResourceProbeService`, `ResourceLibraryService`, `MongoResourceStore`, DNS-pinned
-  `HttpxClientPool`, sandboxed `SubprocessSshTransport`), production `/api/resources`,
-  `lumora/operations/host/`, 8 ported Resource plugins, M2 Deletion Gate (`676 -> 615`,
-  `LEGACY_DSM_ALLOWLIST == 0`). Passed adversarial review gates.
+  `HttpxClientPool`, sandboxed `SubprocessSshTransport`), canonical `/api/resources`,
+  `lumora/operations/host/`, 8 pure-SDK plugins (`plugins/*/plugin.py`), and full
+  v3 Python purge (`v4_ratchet_baseline.json == 0`, `LEGACY_DSM_ALLOWLIST == 0`,
+  `v3-reference` git tag preserved). Passed adversarial review gates.
 
 ## Active Step: `M3` — Operations & Safe Delivery (`DP4` + Run Engine `RE-10`)
 

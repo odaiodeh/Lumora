@@ -29,13 +29,10 @@ from lumora.sdk import (
     ProbeResult,
     ProbeStatus,
     Ref,
-    ToolCallResult,
-    ToolDefinition,
     host_port,
     port,
     resource_type,
 )
-from lumora.sdk.testing import FakeToolSource
 
 
 @port("reg.leaf@1")
@@ -455,35 +452,6 @@ def test_destination_policy_blocks_private_metadata_and_userinfo():
 
 
 @pytest.mark.asyncio
-async def test_custom_agent_node_executes_tool_source_providers():
-    """Finding #10: CustomAgentNode converts ToolSource providers into executable BaseTool calls."""
-    from plugins.agents.elements.custom_agent.custom_agent import CustomAgentNode
-
-    seen: list[tuple[str, dict]] = []
-
-    async def handler(name: str, args: dict) -> ToolCallResult:
-        seen.append((name, dict(args)))
-        return ToolCallResult(output={"answer": 42})
-
-    source = FakeToolSource(
-        tools=(ToolDefinition(name="fetch_evidence", description="Fetch evidence"),),
-        handler=handler,
-    )
-
-    node = CustomAgentNode(
-        llm=object(),
-        mcp_providers=[source],  # type: ignore[list-item]
-        include_builtin_tools=False,
-    )
-    tools = await node._get_all_tools()
-    assert len(tools) == 1
-    assert tools[0].name == "fetch_evidence"
-    out = await tools[0].run(query="v4")
-    assert out == {"answer": 42}
-    assert seen == [("fetch_evidence", {"query": "v4"})]
-
-
-@pytest.mark.asyncio
 async def test_validation_vs_serialization_alias_and_tier2_password_sealing():
     """Findings #2, #3, #4: validation_alias matches catalog/wire; Tier-2 password fields seal."""
     import hashlib
@@ -778,8 +746,8 @@ async def test_dns_pinning_openshift_labels_ssh_key_cleanup_and_concurrent_mcp_i
     # 1. _PinnedAsyncNetworkBackend pins TCP connect target while preserving hostname/SNI!
     from lumora.resources.adapters.http_pool import HttpxClientPool, _PinnedAsyncNetworkBackend
     from lumora.resources.adapters.ssh_transport import SubprocessSshTransport
-    from plugins.mcp.v4 import McpServerConfig, _McpToolSourceClient
-    from plugins.openshift.v4 import OpenShiftToolSourceConfig, _OpenShiftToolSourceClient
+    from plugins.mcp.plugin import McpServerConfig, _McpToolSourceClient
+    from plugins.openshift.plugin import OpenShiftToolSourceConfig, _OpenShiftToolSourceClient
 
     pinned_connects: list[tuple[str, int]] = []
 
@@ -1126,7 +1094,7 @@ async def test_final_signoff_edge_cases_dataclass_tier2_extra_lease_hints_deadli
     import httpx
 
     from lumora.resources.adapters.http_pool import HttpxClientPool
-    from plugins.mcp.v4 import McpServerConfig, _McpToolSourceClient
+    from plugins.mcp.plugin import McpServerConfig, _McpToolSourceClient
 
     async with HttpxClientPool(
         transport=httpx.MockTransport(lambda req: httpx.Response(204)),

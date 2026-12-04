@@ -18,7 +18,7 @@ from lumora.services.access.issuance import (
     CredentialMaterialUnavailable,
     CredentialReservation,
 )
-from lumora.services.auth.credentials.ports import CipherError, TokenCipher
+from lumora.services.access.crypto import CipherError, TokenCipher
 
 
 class MongoCredentialMaterial:

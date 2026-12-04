@@ -24,10 +24,13 @@ are complete; [plan](plan.md) and [frozen ADRs](architecture/adr/README.md) gove
   `SubprocessSshTransport`, production `/api/resources?provides=`), moved host helpers to
   `lumora/operations/host/`, and ported all 8 Resource plugins (`auth`, `openai`,
   `openai_compatible`, `gemini`, `mcp`, `retrieval`, `ssh`, `openshift`).
-- **M2 Deletion Gate:** Deleted `plugins/actions/`, `plugins/mcp/elements/mcp_proxy/`,
-  `lumora/elements/{llms,providers,retrievers,cards,retrieval,categories}/`, and legacy card
-  builders. `LEGACY_DSM_ALLOWLIST` is **empty (`0`)**; ratchet shrunk **676 -> 615** (`0`
-  `CategoryBuilders`, `0` `plugins.actions`, `0` `McpProxyTool`).
+- **Clean-Slate v3 Purge (post-`M2`):** Purged all superseded v3 Python layers
+  (`lumora/elements/`, legacy `lumora/resources/*`, v3 graph/coordinator hosts,
+  unported v3 plugins, legacy `services/{actions,auth,interactions,scheduling,templates}`,
+  and obsolete v3 tests) while preserving full v3 reference history at git tag
+  `v3-reference` and keeping all retained `lumora/services/*` green. Promoted
+  canonical `api/resources.py` and `plugins/*/plugin.py`. Both `LEGACY_DSM_ALLOWLIST`
+  and `v4_ratchet_baseline.json` are now **empty (`0`)**.
 - **Companion Run Engine Seam Gate (`RE-10`):** Local `run-engine` is at `6039344` without
   **RE-10** (`max_attempts` + 3-state `DispatchPhase`). Paused at Section 12 gate before `M3`.
 
@@ -37,10 +40,10 @@ are complete; [plan](plan.md) and [frozen ADRs](architecture/adr/README.md) gove
 | --- | --- | --- | --- |
 | SDK & Catalog | **v4 Landed:** `lumora.sdk` + `lumora.catalog` | `lumora.sdk` + `lumora.catalog` (`ShapeRule`) | `M1` DONE |
 | Resources | **v4 Landed:** UUID `Ref[P]`, `.probe()`, `?provides=` | UUID `Ref[P]`, `AsyncExitStack`, `.probe()`, `ToolSource` | `M2` DONE |
-| Operations | Legacy `tools` vs `providers`; awaiting **RE-10** | Fail-closed `Effects`/`Mediation` + **RE-10** | `M3` NEXT |
-| Programs | `ProgramCompiler` (`runengine.programs.graph`) | `ProgramRuntime` + `lumora.graph@1` + `RevisionManifest` | `M4` |
-| Auth & Budgets | `services/auth` `AuthHandle`, `WorkBudget` only | `AdmitExecution`, `My Connections`, micro-USD `BudgetLedger` | `M5` |
-| Isolation | Receiver Mongo/Redis/vault env; split ingress | Zero-Vault Receiver + **RE-09** + `AttemptGateway` | `M6` |
+| Operations | Clean slate; `operations/host/` ready; awaiting **RE-10** | Fail-closed `Effects`/`Mediation` + **RE-10** | `M3` NEXT |
+| Programs | Clean slate (`ProgramRef` stub); ready for `M4` | `ProgramRuntime` + `lumora.graph@1` + `RevisionManifest` | `M4` |
+| Auth & Budgets | Clean slate (`WorkBudget` retained); ready for `M5` | `AdmitExecution`, `My Connections`, micro-USD `BudgetLedger` | `M5` |
+| Isolation | Clean slate (legacy receiver deleted); awaiting **RE-09** | Zero-Vault Receiver + **RE-09** + `AttemptGateway` | `M6` |
 | UI | Legacy editor; picker routed via v3 editor routes | 4-tab Library, schema pickers, overlays, budget meters | `M7` |
 | Remote/Release | v13 images & partial remote scope | Matched Zero-Vault K8s/OpenShell matrix, ratchet `== 0` | `M8` |
 

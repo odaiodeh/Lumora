@@ -101,39 +101,32 @@ def test_plugin_domains_do_not_import_transport_or_coordination_sdks():
             assert ".adapters." not in name, (path, name)
 
 
-def test_generic_element_construction_does_not_initialize_graph_or_plugins():
+def test_v4_catalog_and_plugins_load_without_vendor_sdks():
     cold("""
 import sys
-from lumora.elements.operation import BaseOperation, OperationContext, OperationInvoker
-from lumora.elements.specification import BaseElementSpec
-from lumora.elements.catalog.element_registry import ElementRegistry
-from lumora.elements.construction.builder import ElementBundleBuilder
-ElementBundleBuilder(ElementRegistry())
-assert not hasattr(BaseElementSpec, 'reads') and not hasattr(BaseElementSpec, 'writes')
-blocked = ('plugins', 'lumora.programs.graph', 'runengine', 'temporalio', 'fastapi', 'pymongo', 'global_utils')
+from lumora.bootstrap.v4 import build_v4_catalog
+catalog = build_v4_catalog()
+assert len(catalog.plugins()) >= 8
+assert len(catalog.resources()) >= 8
+blocked = (
+    'lumora.elements', 'runengine', 'temporalio', 'fastapi',
+    'openai', 'google.genai', 'langgraph', 'global_utils',
+)
 assert not [name for name in sys.modules if name.startswith(blocked)]
 """)
 
 
-def test_reusable_agent_and_workload_behavior_is_graph_independent():
-    cold("""
-import sys
-from lumora.elements.behaviors.agent_capable import AgentCapableMixin
-from lumora.elements.agents.strategies.react import ReActStrategy
-from lumora.elements.workloads.domain import Workspace
-blocked = ('lumora.programs.graph', 'plugins', 'runengine', 'temporalio', 'global_utils')
-assert not [name for name in sys.modules if name.startswith(blocked)]
-""")
-
-
-def test_program_domain_round_trip_needs_no_runtime_or_application_services():
+def test_program_ref_and_revision_round_trip_without_runtime():
     cold("""
 import sys
 from lumora.services.identity.domain import Identity
-from lumora.programs.domain.models import CustomCoordinatorDefinition, ProgramDefinition, ProgramRevision
-from lumora.programs.domain.interfaces import CoordinatorIdentity, ProgramInterface
-value = ProgramRevision(definition=ProgramDefinition(program_id='test', name='Test',
-    owner=Identity.user('owner'), implementation=CustomCoordinatorDefinition(implementation='registered', version='1')), revision=1, interface=ProgramInterface(coordinator=CoordinatorIdentity(key='registered', version='1'), input_schema={'type':'object'}, output_schema={'type':'object'}))
+from lumora.programs.domain.models import ProgramDefinitionSummary, ProgramRevision
+value = ProgramRevision(
+    definition=ProgramDefinitionSummary(
+        program_id='test', name='Test', owner=Identity.user('owner')
+    ),
+    revision=1,
+)
 assert ProgramRevision.model_validate_json(value.model_dump_json()) == value
 blocked = ('lumora.bootstrap', 'lumora.api', 'plugins', 'runengine', 'temporalio', 'pymongo')
 assert not [name for name in sys.modules if name.startswith(blocked)]
@@ -173,30 +166,11 @@ def test_feature_behavior_uses_no_nested_event_loop_or_async_bridge():
         assert "asyncio.run(" not in text and "async_bridge" not in text, path
 
 
-def test_registered_plugins_have_feature_owned_manifests():
-    cold("""
-from lumora.bootstrap.plugins import installed_plugins
-from lumora.bootstrap.settings.plugins import DEFAULT_PLUGINS
-plugins = installed_plugins(DEFAULT_PLUGINS)
-assert plugins and len({plugin.key for plugin in plugins}) == len(plugins)
-assert any(plugin.elements and plugin.programs for plugin in plugins)
-""")
-
-
 def test_native_startup_does_not_import_retired_runners():
     cold("""
 import sys
 from lumora.bootstrap.http_cli import app
 assert not [name for name in sys.modules if name.startswith(('flask', 'langgraph', 'mas.engine'))]
-""")
-
-
-def test_native_library_composition_does_not_load_closed_vendor_unions():
-    cold("""
-import sys
-import lumora.bootstrap.library
-assert 'lumora.programs.templates.models.blueprint' not in sys.modules
-assert not [name for name in sys.modules if name.startswith(('openai', 'google.genai', 'langgraph'))]
 """)
 
 
@@ -212,10 +186,3 @@ def test_application_tests_do_not_import_engine_or_http_sdks():
             name.split(".")[0] in {"runengine", "fastapi", "httpx", "temporalio"}
             for name in imports(path)
         ), path
-
-
-def test_programs_share_generic_data_state():
-    cold("""
-from lumora.programs.state import ProgramState
-assert set(ProgramState.model_fields) == {'input', 'results', 'values', 'output'}
-""")
