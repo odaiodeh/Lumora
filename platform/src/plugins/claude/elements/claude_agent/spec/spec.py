@@ -4,7 +4,6 @@ Claude Agent Node Specification
 
 from lumora.programs.graph_elements import GraphElementSpec
 from lumora.resources.domain.categories import ResourceCategory
-from plugins.claude.elements.claude_agent.card_builder import ClaudeAgentCardBuilder
 from plugins.claude.elements.claude_agent.claude_agent_node import ClaudeAgentNode
 from plugins.claude.elements.claude_agent.claude_agent_node_factory import (
     ClaudeAgentNodeFactory,
@@ -24,7 +23,6 @@ class ClaudeAgentNodeElementSpec(GraphElementSpec):
     config_schema = ClaudeAgentNodeConfig
     factory_cls = ClaudeAgentNodeFactory
     validator_cls = ClaudeAgentNodeValidator
-    card_builder_cls = ClaudeAgentCardBuilder
     reads = ClaudeAgentNode.total_reads()
     writes = ClaudeAgentNode.total_writes()
     tags = META.tags

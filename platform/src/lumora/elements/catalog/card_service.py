@@ -1,120 +1,75 @@
-"""
-Element Card Service - orchestrates card building.
-
-Builds element cards in dependency order, passing dependency cards
-to parent element builders.
-
-Example:
-    Given elements with:
-    - CustomAgentNode (references: MCP Provider, Slack Tool, Retriever)
-    - MCP Provider (has tool_names: ["git_status", "file_read"])
-    - Slack Tool
-    - Retriever
-
-    The service:
-    1. Builds dependency graph from pre-computed dependency_rids
-    2. Sorts: [MCP, Slack, Retriever, CustomAgent] (leaves first)
-    3. Builds MCP card -> skills: [git_status, file_read]
-    4. Builds Slack card -> skills: [Slack Messenger]
-    5. Builds Retriever card -> capabilities: [docs_retrieval]
-    6. Builds CustomAgent card with dependency_cards = {mcp, slack, retriever}
-       -> Composes: skills: [git_status, file_read, Slack Messenger]
-                    capabilities: [docs_retrieval]
-"""
+"""Legacy ElementCardService simplified after M2 deletion of lumora.elements.cards."""
 
 from collections import defaultdict
+from typing import Any
 
-from lumora.elements.cards.default import DefaultCardBuilder
-from lumora.elements.cards.models import CardBuildInput, SpecMetadata
 from lumora.elements.catalog.element_registry import ElementRegistry
 from lumora.elements.configuration.meta import ElementConfigMeta
-from lumora.elements.domain.cards import ElementCard
+from lumora.elements.domain.cards import Capability, ElementCard, Skill
 from lumora.resources.secrets import redact_configuration_values
 
 
 class ElementCardService:
-    """
-    Builds ElementCards in dependency order.
-
-    This service is the central orchestrator for card building.
-    It ensures that when building a card for an element that references
-    other elements, those dependency cards are already built and available.
-
-    Accepts List[ElementConfigMeta] as input - callers are responsible for
-    creating ElementConfigMeta from their own data structures (BlueprintSpec,
-    ResourceDoc, ElementInstances, etc.)
-    """
+    """Builds ElementCards in dependency order (removed at M4 Big Delete Gate)."""
 
     def __init__(self, element_registry: ElementRegistry):
         self._registry = element_registry
 
     def build_all_cards(self, configs: list[ElementConfigMeta]) -> dict[str, ElementCard]:
-        """
-        Build cards for all configs in dependency order.
-
-        Args:
-            configs: List of ElementConfigMeta objects
-
-        Returns:
-            Dictionary mapping resource ID to built ElementCard.
-        """
         config_map = {meta.rid: meta for meta in configs}
         deps = self._build_dependency_graph(configs)
         order = self._topological_sort(list(config_map.keys()), deps)
 
         cards: dict[str, ElementCard] = {}
-
         for rid in order:
             meta = config_map[rid]
-
             dep_cards = {
                 dep_rid: cards[dep_rid] for dep_rid in deps.get(rid, []) if dep_rid in cards
             }
-
-            card = self._build_single_card(meta, dep_cards)
-            cards[rid] = card
-
+            cards[rid] = self._build_single_card(meta, dep_cards)
         return cards
 
     def build_single_card(
-        self, config: ElementConfigMeta, dependency_cards: dict[str, ElementCard] = None
+        self,
+        config: ElementConfigMeta,
+        dependency_cards: dict[str, ElementCard] | None = None,
     ) -> ElementCard:
-        """
-        Build a single element card.
-
-        Use this when:
-        - Building a card for a leaf element (no dependencies)
-        - Dependency cards are already available
-        - Building a card for a single resource
-        """
         return self._build_single_card(config, dependency_cards or {})
 
     def _build_single_card(
-        self, meta: ElementConfigMeta, dependency_cards: dict[str, ElementCard]
+        self,
+        meta: ElementConfigMeta,
+        dependency_cards: dict[str, ElementCard],
     ) -> ElementCard:
-        """Internal: Build a single card with dependency cards."""
         spec = self._registry.get_spec(meta.category, meta.type_key)
+        skills: list[Skill] = []
+        capabilities: list[Capability] = []
+        for dep_card in dependency_cards.values():
+            skills.extend(dep_card.skills)
+            capabilities.extend(dep_card.capabilities)
+        for cap_name in getattr(spec, "capability_names", []):
+            capabilities.append(Capability(name=cap_name))
 
-        spec_metadata = SpecMetadata(
+        configuration: dict[str, Any] = {}
+        system_message = getattr(meta.config, "system_message", None)
+        if isinstance(system_message, str) and system_message.strip():
+            configuration["system_message"] = system_message
+
+        card = ElementCard(
+            uid=meta.rid,
             category=spec.category,
             type_key=spec.type_key,
-            name=spec.name,
-            description=spec.description,
-            capability_names=list(getattr(spec, "capability_names", [])),
-        )
-
-        build_input = CardBuildInput(
-            rid=meta.rid,
             name=meta.name,
-            config=meta.config,
-            spec_metadata=spec_metadata,
-            dependency_cards=dependency_cards,
+            description=spec.description,
+            skills=skills,
+            capabilities=capabilities,
+            configuration=configuration,
+            metadata=None,
         )
+        custom_builder = getattr(spec, "build_card", None)
+        if callable(custom_builder):
+            card = custom_builder(meta, card)
 
-        builder_cls = getattr(spec, "card_builder_cls", DefaultCardBuilder)
-        builder = builder_cls()
-
-        card = builder.build(build_input)
         content = {
             name: getattr(card, name)
             for name in (
@@ -129,27 +84,19 @@ class ElementCardService:
         return card.model_copy(update=redact_configuration_values(meta.config, content))
 
     def _build_dependency_graph(self, configs: list[ElementConfigMeta]) -> dict[str, list[str]]:
-        """
-        Build dependency graph from pre-computed dependency_rids.
-
-        No need to walk configs - dependencies are already extracted by callers.
-        """
         deps: dict[str, list[str]] = defaultdict(list)
         config_rids = {meta.rid for meta in configs}
-
         for meta in configs:
             for dep_rid in meta.dependency_rids:
                 if dep_rid in config_rids:
                     deps[meta.rid].append(dep_rid)
-
         return dict(deps)
 
     def _topological_sort(self, rids: list[str], deps: dict[str, list[str]]) -> list[str]:
-        """Sort rids so dependencies come before dependents."""
-        visited: set = set()
+        visited: set[str] = set()
         order: list[str] = []
 
-        def visit(rid: str):
+        def visit(rid: str) -> None:
             if rid in visited:
                 return
             visited.add(rid)
@@ -159,5 +106,4 @@ class ElementCardService:
 
         for rid in rids:
             visit(rid)
-
         return order

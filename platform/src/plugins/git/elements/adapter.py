@@ -26,8 +26,8 @@ from plugins.git.domain.repositories import (
 from plugins.git.elements.config import GitBinding, GitSettings
 from plugins.git.operations import ResolveGitRevision
 from plugins.git.ports import RepositoryConflict, RepositoryError
-from plugins.processes import network_environment
-from plugins.workspaces import WorkspacePaths
+from lumora.operations.host.processes import network_environment
+from lumora.operations.host.workspaces import WorkspacePaths
 
 
 class GitCLIRepository:

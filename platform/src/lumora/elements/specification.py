@@ -3,8 +3,6 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel
 
-from lumora.elements.cards.default import DefaultCardBuilder
-from lumora.elements.cards.interface import CardBuilder
 from lumora.elements.factory import BaseFactory
 from lumora.elements.validation import ElementValidator
 from lumora.resources.domain.categories import ResourceCategory
@@ -38,7 +36,6 @@ class BaseElementSpec(ABC):
     validator_cls: ClassVar[type[ElementValidator] | None] = None
     # ── card building ────────────────────────────────────────────────────
     capability_names: ClassVar[list[str]] = []
-    card_builder_cls: ClassVar[type[CardBuilder]] = DefaultCardBuilder
 
     # ─────────────────────────────────────────────────────────────────────
     # compile‑time validation

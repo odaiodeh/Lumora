@@ -1,5 +1,4 @@
 from lumora.elements.specification import BaseElementSpec
-from lumora.elements.tools.configuration.card_builder import ToolCardBuilder
 from lumora.resources.domain.categories import ResourceCategory
 from plugins.ssh.elements.ssh_exec.config import SshExecToolConfig
 from plugins.ssh.elements.ssh_exec.identifiers import META, Identifier
@@ -18,4 +17,3 @@ class SshExecToolElementSpec(BaseElementSpec):
     factory_cls = SshExecToolFactory
     tags = META.tags
     validator_cls = SshExecToolValidator
-    card_builder_cls = ToolCardBuilder

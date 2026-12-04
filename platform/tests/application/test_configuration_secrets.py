@@ -23,7 +23,8 @@ from lumora.programs.domain.models import CustomCoordinatorDefinition, ProgramDe
 from lumora.programs.service import ProgramContractError
 from lumora.resources.domain.bundles import BundleEntry, ElementBundle
 from lumora.resources.domain.categories import ResourceCategory
-from lumora.resources.domain.construction import ResourceSpec, StepDef
+from lumora.programs.domain.metadata import StepDef
+from lumora.resources.domain.construction import ResourceSpec
 from lumora.resources.field_encryption import ResourceFieldEncryption
 from lumora.resources.secrets import (
     is_secret_reference,

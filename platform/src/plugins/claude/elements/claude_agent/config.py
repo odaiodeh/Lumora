@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
-from lumora.elements.hints import ActionHint, CardContext, CardHint, HiddenHint, HintType
+from lumora.elements.hints import CardContext, CardHint, HiddenHint
 from lumora.elements.node_config import NodeBaseConfig, retired_sandbox_configuration
 from lumora.resources.domain.references import ProviderRef, RetrieverRef, ToolRef
 from lumora.services.interactions.tools.models import HITLMode
@@ -29,16 +29,6 @@ class ClaudeAgentNodeConfig(NodeBaseConfig):
 
     vertex_project_id: str = Field(
         description="GCP Project ID for Vertex AI (e.g., 'my-project-123')",
-        json_schema_extra=ActionHint(
-            action_uid="claude_agent.validate_vertex_connection",
-            hint_type=HintType.VALIDATE,
-            field_mapping="is_reachable",
-            dependencies={
-                "vertex_project_id": "vertex_project_id",
-                "vertex_region": "vertex_region",
-                "model": "model",
-            },
-        ).to_hints(),
     )
 
     vertex_region: str = Field(

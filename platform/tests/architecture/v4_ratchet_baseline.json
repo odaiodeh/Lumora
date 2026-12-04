@@ -39,9 +39,6 @@
     "ResourceCategory",
     "import:lumora.elements"
   ],
-  "platform/src/lumora/bootstrap/actions.py": [
-    "import:plugins.actions"
-  ],
   "platform/src/lumora/bootstrap/elements.py": [
     "ElementRegistry",
     "import:lumora.elements"
@@ -176,25 +173,6 @@
   "platform/src/lumora/elements/behaviors/streaming_capable.py": [
     "import:lumora.elements"
   ],
-  "platform/src/lumora/elements/cards/__init__.py": [
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/cards/builder.py": [
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/cards/default.py": [
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/cards/interface.py": [
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/cards/models/__init__.py": [
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/cards/models/input.py": [
-    "ResourceCategory",
-    "import:lumora.elements"
-  ],
   "platform/src/lumora/elements/catalog/card_service.py": [
     "ElementRegistry",
     "import:lumora.elements"
@@ -207,38 +185,6 @@
   ],
   "platform/src/lumora/elements/catalog/service.py": [
     "ElementRegistry",
-    "ResourceCategory",
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/categories/category_builder.py": [
-    "ResourceCategory",
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/categories/condition_builder.py": [
-    "ResourceCategory",
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/categories/llm_builder.py": [
-    "ResourceCategory",
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/categories/node_builder.py": [
-    "ResourceCategory",
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/categories/operation_builder.py": [
-    "ResourceCategory",
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/categories/provider_builder.py": [
-    "ResourceCategory",
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/categories/retriever_builder.py": [
-    "ResourceCategory",
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/categories/tool_builder.py": [
     "ResourceCategory",
     "import:lumora.elements"
   ],
@@ -256,14 +202,8 @@
   ],
   "platform/src/lumora/elements/construction/builder.py": [
     "BaseElementSpec",
-    "CategoryBuilders",
     "ElementBundle",
     "ElementRegistry",
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/construction/categories.py": [
-    "CategoryBuilders",
-    "ResourceCategory",
     "import:lumora.elements"
   ],
   "platform/src/lumora/elements/construction/configuration_resources.py": [
@@ -379,9 +319,6 @@
   "platform/src/lumora/elements/ports/tool_provider.py": [
     "import:lumora.elements"
   ],
-  "platform/src/lumora/elements/retrieval/card_builder.py": [
-    "import:lumora.elements"
-  ],
   "platform/src/lumora/elements/runtime_models.py": [
     "BaseElementSpec",
     "import:lumora.elements"
@@ -392,9 +329,6 @@
     "import:lumora.elements"
   ],
   "platform/src/lumora/elements/tools/config.py": [
-    "import:lumora.elements"
-  ],
-  "platform/src/lumora/elements/tools/configuration/card_builder.py": [
     "import:lumora.elements"
   ],
   "platform/src/lumora/elements/tools/executor.py": [
@@ -836,9 +770,6 @@
   "platform/src/plugins/a2a/elements/a2a_agent/a2a_agent_node_factory.py": [
     "import:lumora.elements"
   ],
-  "platform/src/plugins/a2a/elements/a2a_agent/card_builder.py": [
-    "import:lumora.elements"
-  ],
   "platform/src/plugins/a2a/elements/a2a_agent/config.py": [
     "import:lumora.elements"
   ],
@@ -860,53 +791,6 @@
   ],
   "platform/src/plugins/a2a/elements/a2a_client/provider.py": [
     "import:lumora.elements"
-  ],
-  "platform/src/plugins/actions/llms/openai/get_models/get_models.py": [
-    "ResourceCategory",
-    "import:plugins.actions"
-  ],
-  "platform/src/plugins/actions/llms/openai/get_reasoning_levels/get_reasoning_levels.py": [
-    "ResourceCategory",
-    "import:plugins.actions"
-  ],
-  "platform/src/plugins/actions/providers/a2a/__init__.py": [
-    "import:plugins.actions"
-  ],
-  "platform/src/plugins/actions/providers/a2a/get_agent_card/__init__.py": [
-    "import:plugins.actions"
-  ],
-  "platform/src/plugins/actions/providers/a2a/get_agent_card/get_agent_card.py": [
-    "ResourceCategory"
-  ],
-  "platform/src/plugins/actions/providers/a2a/validate_connection/__init__.py": [
-    "import:plugins.actions"
-  ],
-  "platform/src/plugins/actions/providers/a2a/validate_connection/validate_connection.py": [
-    "ResourceCategory"
-  ],
-  "platform/src/plugins/actions/providers/claude_agent/__init__.py": [
-    "import:plugins.actions"
-  ],
-  "platform/src/plugins/actions/providers/claude_agent/validate_vertex_connection/__init__.py": [
-    "import:plugins.actions"
-  ],
-  "platform/src/plugins/actions/providers/claude_agent/validate_vertex_connection/validate_vertex_connection.py": [
-    "ResourceCategory"
-  ],
-  "platform/src/plugins/actions/providers/mcp/__init__.py": [
-    "import:plugins.actions"
-  ],
-  "platform/src/plugins/actions/providers/mcp/get_tools_names/__init__.py": [
-    "import:plugins.actions"
-  ],
-  "platform/src/plugins/actions/providers/mcp/get_tools_names/get_tools_names.py": [
-    "ResourceCategory"
-  ],
-  "platform/src/plugins/actions/providers/mcp/validate_connection/__init__.py": [
-    "import:plugins.actions"
-  ],
-  "platform/src/plugins/actions/providers/mcp/validate_connection/validate_connection.py": [
-    "ResourceCategory"
   ],
   "platform/src/plugins/adlc/programs/coding.py": [
     "CustomCoordinatorStrategy",
@@ -941,9 +825,6 @@
     "ElementBundle",
     "import:lumora.elements"
   ],
-  "platform/src/plugins/agents/elements/custom_agent/card_builder.py": [
-    "import:lumora.elements"
-  ],
   "platform/src/plugins/agents/elements/custom_agent/config.py": [
     "import:lumora.elements"
   ],
@@ -973,9 +854,6 @@
     "import:lumora.elements"
   ],
   "platform/src/plugins/claude/adapters/tools.py": [
-    "import:lumora.elements"
-  ],
-  "platform/src/plugins/claude/elements/claude_agent/card_builder.py": [
     "import:lumora.elements"
   ],
   "platform/src/plugins/claude/elements/claude_agent/claude_agent_node.py": [
@@ -1013,9 +891,6 @@
     "import:lumora.elements"
   ],
   "platform/src/plugins/deep_agent/adapters/tools.py": [
-    "import:lumora.elements"
-  ],
-  "platform/src/plugins/deep_agent/elements/deep_agent/card_builder.py": [
     "import:lumora.elements"
   ],
   "platform/src/plugins/deep_agent/elements/deep_agent/config.py": [
@@ -1259,32 +1134,8 @@
   "platform/src/plugins/mas/validation/orchestrator/validator.py": [
     "import:plugins.mas"
   ],
-  "platform/src/plugins/mcp/elements/mcp_proxy/config.py": [
-    "import:lumora.elements"
-  ],
-  "platform/src/plugins/mcp/elements/mcp_proxy/mcp_proxy_factory.py": [
-    "import:lumora.elements"
-  ],
-  "platform/src/plugins/mcp/elements/mcp_proxy/mcp_proxy_tool.py": [
-    "McpProxyTool",
-    "import:lumora.elements"
-  ],
-  "platform/src/plugins/mcp/elements/mcp_proxy/provider_tool.py": [
-    "import:lumora.elements"
-  ],
-  "platform/src/plugins/mcp/elements/mcp_proxy/spec/spec.py": [
-    "BaseElementSpec",
-    "ResourceCategory",
-    "import:lumora.elements"
-  ],
-  "platform/src/plugins/mcp/elements/mcp_server_client/card_builder.py": [
-    "import:lumora.elements"
-  ],
   "platform/src/plugins/mcp/elements/mcp_server_client/config.py": [
     "import:lumora.elements"
-  ],
-  "platform/src/plugins/mcp/elements/mcp_server_client/mcp_provider.py": [
-    "McpProxyTool"
   ],
   "platform/src/plugins/mcp/elements/mcp_server_client/mcp_provider_factory.py": [
     "import:lumora.elements"

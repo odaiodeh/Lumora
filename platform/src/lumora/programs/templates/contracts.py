@@ -8,7 +8,8 @@ from typing import Annotated, Protocol
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from lumora.elements.construction.collections import ResourceCollections
-from lumora.resources.domain.construction import BlueprintResource, StepDef
+from lumora.programs.domain.metadata import StepDef
+from lumora.resources.domain.construction import BlueprintResource
 from lumora.services.identity.domain import Identity
 
 

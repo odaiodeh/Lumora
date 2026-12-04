@@ -148,25 +148,3 @@ async def execute_agent_turn(
     return ExecutionRecord.model_validate(result.json()), SessionRecord.model_validate(
         response.json()
     )
-
-
-async def create_mcp_agent_session(http, endpoint, *, profile):
-    resource = partial(create_resource, http)
-    provider = await resource("providers", "mcp_server", "MCP service", {"mcp_url": endpoint})
-    tool = await resource(
-        "tools",
-        "mcp_proxy",
-        "Selected remote tool",
-        {"provider": "$ref:" + provider, "tool_name": "read_remote_evidence"},
-    )
-    model = await resource("llms", "platform_session_llm", "Shared model", {})
-    agents = {}
-    for role in AgentRole:
-        agents[role] = await resource(
-            "nodes",
-            "custom_agent_node",
-            role.value,
-            {"llm": "$ref:" + model, "tools": ["$ref:" + tool], "max_rounds": 4},
-            execution={"profile": profile},
-        )
-    return await publish_agent_session(http, agents, resource_count=7)

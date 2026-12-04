@@ -1,11 +1,11 @@
 from lumora.elements.catalog.element_registry import ElementRegistry
-from lumora.programs.domain.metadata import StepMeta
+from lumora.programs.domain.metadata import StepDef, StepMeta
 from lumora.programs.graph.graph_plan import GraphPlan
 from lumora.programs.graph.models import ConditionMeta, Step
 from lumora.programs.graph_elements import GraphElementSpec
 from lumora.programs.templates.contracts import ResolvedBlueprint
 from lumora.resources.domain.categories import ResourceCategory
-from lumora.resources.domain.construction import ResourceSpec, StepDef
+from lumora.resources.domain.construction import ResourceSpec
 
 
 class PlanBuilder:

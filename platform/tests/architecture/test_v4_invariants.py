@@ -89,12 +89,8 @@ UNCOUPLED_PEER_PAIRS: tuple[tuple[str, str], ...] = (
     ("lumora.connections", "lumora.budgets"),
 )
 
-# Pre-existing v3 upper-triangular edges being removed in M2/M4 (must shrink to empty).
-LEGACY_DSM_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("platform/src/lumora/resources/domain/construction.py", "lumora.programs.domain.metadata"),
-    }
-)
+# Pre-existing v3 upper-triangular edges (cleared to empty in M2).
+LEGACY_DSM_ALLOWLIST: frozenset[tuple[str, str]] = frozenset()
 
 DOC_LINE_BUDGETS: dict[str, int] = {
     "docs/architecture/adr/README.md": 60,

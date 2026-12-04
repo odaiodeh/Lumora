@@ -4,12 +4,12 @@ import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from lumora.api.dependencies import authenticated, get_resources
-from lumora.api.resources import CreateResource, UpdateResource
 from lumora.async_work import await_owned
 from lumora.elements.hints import HiddenHint
+from lumora.executions.domain.preferences import ResourceExecutionDefaults
 from lumora.resources.authoring import ResourceAuthoringService, ResourceView
 from lumora.resources.domain.categories import ResourceCategory, ResourceOwnership
 from lumora.resources.domain.models import Resource
@@ -20,11 +20,22 @@ type Caller = Annotated[Identity, Depends(authenticated)]
 type Service = Annotated[ResourceAuthoringService, Depends(get_resources)]
 
 
-class CreateEditorResource(CreateResource):
+class CreateEditorResource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    category: ResourceCategory
+    type_key: str = Field(alias="type", min_length=1)
+    name: str = Field(min_length=1)
+    config: dict[str, JsonValue]
+    execution: ResourceExecutionDefaults = Field(default_factory=ResourceExecutionDefaults)
     team_id: str | None = Field(default=None, alias="teamId")
 
 
-class UpdateEditorResource(UpdateResource):
+class UpdateEditorResource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    config: dict[str, JsonValue]
+    name: str | None = Field(default=None, min_length=1)
+    expected_version: int | None = Field(default=None, ge=0)
+    execution: ResourceExecutionDefaults | None = None
     resource_id: str = Field(alias="resourceId", min_length=1)
     team_id: str | None = Field(default=None, alias="teamId")
 

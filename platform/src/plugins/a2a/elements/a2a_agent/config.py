@@ -60,21 +60,7 @@ class A2AAgentNodeConfig(NodeBaseConfig):
     base_url: HttpUrl = Field(
         description="Base URL of the A2A agent (e.g., http://localhost:10000)",
         title="Base URL",
-        json_schema_extra=combine_hints(
-            ActionHint(
-                action_uid="a2a.validate_connection",
-                hint_type=HintType.VALIDATE,
-                field_mapping="is_reachable",
-                dependencies={
-                    "base_url": "base_url",
-                    "credential_token": "credential_token",
-                    "bearer_token": "bearer_token",
-                    "server_identifier": "server_identifier",
-                    "auth_method": "auth_method",
-                },
-            ),
-            CardHint(contexts=[CardContext.CUSTOM]),
-        ),
+        json_schema_extra=CardHint(contexts=[CardContext.CUSTOM]).to_hints(),
     )
 
     # Open set: StaticAuthMethod values plus registry server identifiers.
@@ -160,13 +146,6 @@ class A2AAgentNodeConfig(NodeBaseConfig):
     agent_card: AgentCard | None = Field(
         default=None,
         description="Pre-fetched agent card (optional, will be fetched if not provided)",
-        json_schema_extra=ActionHint(
-            action_uid="a2a.get_agent_card",
-            hint_type=HintType.POPULATE,
-            selection_type=SelectionType.AUTOMATIC,
-            field_mapping="agent_card",
-            dependencies={"base_url": "base_url"},
-        ).to_hints(),
     )
 
     retriever: RetrieverRef | None = Field(

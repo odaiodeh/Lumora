@@ -1,6 +1,5 @@
 from lumora.programs.graph_elements import GraphElementSpec
 from lumora.resources.domain.categories import ResourceCategory
-from plugins.deep_agent.elements.deep_agent.card_builder import DeepAgentCardBuilder
 from plugins.deep_agent.elements.deep_agent.config import DeepAgentNodeConfig
 from plugins.deep_agent.elements.deep_agent.deep_agent_node import DeepAgentNode
 from plugins.deep_agent.elements.deep_agent.deep_agent_node_factory import (
@@ -20,7 +19,6 @@ class DeepAgentNodeElementSpec(GraphElementSpec):
     config_schema = DeepAgentNodeConfig
     factory_cls = DeepAgentNodeFactory
     validator_cls = DeepAgentNodeValidator
-    card_builder_cls = DeepAgentCardBuilder
     reads = DeepAgentNode.total_reads()
     writes = DeepAgentNode.total_writes()
     tags = META.tags

@@ -4,7 +4,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lumora.programs.templates.contracts import BlueprintExecutionSettings
 from lumora.programs.templates.models.prompt_shortcuts import PromptShortcuts
-from lumora.resources.domain.construction import BlueprintResource, StepDef
+from lumora.programs.domain.metadata import StepDef
+from lumora.resources.domain.construction import BlueprintResource
 
 
 class TemplateConfiguration(BaseModel):

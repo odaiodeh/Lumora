@@ -1,6 +1,6 @@
 # Lumora: Active Plan (`v4-Final` Migration `M0 -> M8`)
 
-Updated: 2026-12-01. Read [status](status.md) and [frozen ADRs](architecture/adr/README.md)
+Updated: 2026-12-03. Read [status](status.md) and [frozen ADRs](architecture/adr/README.md)
 (`ADR-0001..0003`) before coding. [coordinator-programs/README.md](architecture/coordinator-programs/README.md)
 is superseded; finish zero of C8–C10 against Program v13.
 
@@ -9,58 +9,46 @@ is superseded; finish zero of C8–C10 against Program v13.
 1. **In-place on `main`:** Land the new layer, migrate callers, execute that
    milestone's Hard Deletion Gate in the same milestone, and keep CI green.
 2. **Shrinking ratchet:** `platform/tests/architecture/test_v4_invariants.py`
-   tracks forbidden legacy `(location, symbol)` refs; it can only shrink and
-   MUST reach **zero** at `M8`.
+   tracks forbidden legacy `(location, symbol)` refs (`676 -> 615`,
+   `LEGACY_DSM_ALLOWLIST == 0`); it MUST reach **zero** at `M8`.
 3. **Port before delete:** C5/C6/C7, file/Git completion, exact-subject Human
    Review, and ADLC journeys MUST pass on v4 before `M4` deletes v3 hosts.
 
 ```text
-  [DONE] M0 ──▶ [NEXT] M1 (DP1||2) ──▶ M2 (DP3) ──▶ M3 (DP4+RE10) ──▶ M4 (DP5+6)
+  [DONE] M0 -> M1 (DP1||2) -> M2 (DP3) ──▶ [NEXT] M3 (DP4+RE10) ──▶ M4 (DP5+6)
                                                                           │
   M8 (Remote+Release) ◀── M7 (1:1 UI) ◀── M6 (DP8+9+RE09) ◀── M5 (DP7) ◀──┘
 ```
 
-## Active Step: `M1` — SDK & Catalog (`DP1 || DP2`)
+## Completed Milestones (`M0 -> M2`)
 
-- **Build:** `lumora/sdk/` (`@port`, `@host_port`, `@contract`, `Contract[I,O,E]`,
-  `StreamDelivery`, `ContractAdapter`, `Ref[P]`, `Slot`, `ProgramSlot`,
-  `SlotRequires`, `ShapeRule`, `Effects`, `Mediation`, `ToolSource`,
-  `ToolSelection`, `HttpAuth`, `BearerAuth`, `Plugin`, `PolicyPreset`,
-  `OperationContext`, `ProgramRuntime`, `FailureKind`, `sdk/testing.py`) with
-  **zero** imports from `lumora.*` or external SDKs; `lumora/catalog/`
-  (Tier-1/Tier-2 loader, registries, declarative `ShapeRule` engine);
-  `sdk.__all__` snapshot test.
-- **Delete Gate:** Remove duplicate ad-hoc interface definitions as callers move.
-- **Verify:** Cold-import purity of `lumora.sdk`, golden schema, nominal
-  `refines=`, `ContractAdapter`, and `ShapeRule` engine tests pass.
+- **`M0` — Freeze & Hygiene:** Frozen `ADR-0001..0003`, renamed `services/connections`
+  -> `infrastructure/clients`, seeded `test_v4_invariants.py` ratchet & RE-09/RE-10 specs.
+- **`M1` — SDK & Catalog (`DP1 || DP2`):** Pure `lumora/sdk/` + `lumora/catalog/`
+  (Tier-1/Tier-2 loader, `ShapeRuleEngine`, `ContractAdapterEngine`). Passed review gate.
+- **`M2` — Resources & Probes (`DP3`):** `lumora/resources/` (`ResourceDagBuilder`,
+  `ResourceProbeService`, `ResourceLibraryService`, `MongoResourceStore`, DNS-pinned
+  `HttpxClientPool`, sandboxed `SubprocessSshTransport`), production `/api/resources`,
+  `lumora/operations/host/`, 8 ported Resource plugins, M2 Deletion Gate (`676 -> 615`,
+  `LEGACY_DSM_ALLOWLIST == 0`). Passed adversarial review gates.
 
-## Remaining Milestones (`M2 -> M8`)
+## Active Step: `M3` — Operations & Safe Delivery (`DP4` + Run Engine `RE-10`)
 
-- **`M2` — Resources & Probes (`DP3`):**
-  - *Build:* `lumora/resources/` (UUID `Ref[P]`, `AsyncExitStack` DAG builder
-    with `ATTEMPT_SHARED`/`EDGE_ISOLATED`, `.probe()`, worker-lifetime
-    credential-free `HttpClientPool`, `/api/resources?provides=`). Move
-    `plugins/{processes,workspaces}.py` -> `lumora/operations/host/`. Port
-    Resource plugins (`openai`, `openai_compatible`, `gemini`, `mcp`,
-    `retrieval`, `ssh`, `openshift`, auth connectors).
-  - *Delete Gate:* Delete `plugins/actions`, `mcp_proxy`,
-    `elements/categories/{llm,provider,retriever,tool}_builder.py`,
-    `elements/{llms,providers,retrievers,cards}`.
-  - *Verify:* Diamond dedup, `EDGE_ISOLATED`, cycle rejection, fault-injected
-    LIFO teardown, `.probe()`, and `?provides=` API tests.
-- **`M3` — Operations & Safe Delivery (`DP4` + Run Engine `RE-10`):**
-  - *Build:* Land **RE-10** in companion `run-engine` (`max_attempts` + 3-state
-    `DispatchPhase = PRE_DISPATCH | DISPATCHED | UNKNOWN`). Build
-    `lumora/operations/` (`OperationInvoker`, `Effects`, `Mediation`,
-    `ShapeRule` wiring, `ToolSource`/`ToolSelection`). Port `codex`, `claude`,
-    `web`, `git`, `github_actions`, `artifacts`, `human_review`, `verification`,
-    `a2a`, `agents.run@1` (`Mediation.FULL`) + `agents.deep@1` (`Mediation.NONE`).
-  - *Delete Gate:* Delete `SingleTool`/`McpProxyTool`, `tools`-vs-`providers`
-    split, `plugins/deep_agent` package (folded into `plugins/agents`),
-    unconditional unsafe retry default, and migrated `elements/` ops.
-  - *Verify:* Local + Temporal `PRE_DISPATCH` vs `DISPATCHED`/`UNKNOWN`
-    (`max_attempts=1` + `OUTCOME_UNKNOWN`), `Mediation.NONE` sandbox gate,
-    `/api/callables?contract=`.
+- **Gate:** Blocked on Companion Run Engine **RE-10** (`max_attempts` + 3-state
+  `DispatchPhase = PRE_DISPATCH | DISPATCHED | UNKNOWN`) in `run-engine` (currently `6039344`).
+- **Build:** `lumora/operations/` (`OperationInvoker`, `Effects`, `Mediation`,
+  `ShapeRule` wiring, `ToolSource`/`ToolSelection`). Port `codex`, `claude`, `web`,
+  `git`, `github_actions`, `artifacts`, `human_review`, `verification`, `a2a`,
+  `agents.run@1` (`Mediation.FULL`) + `agents.deep@1` (`Mediation.NONE`).
+- **Delete Gate:** Delete `SingleTool`, `tools`-vs-`providers` split, `plugins/deep_agent`
+  package (folded into `plugins/agents`), unconditional unsafe retry default, and
+  migrated `elements/` ops.
+- **Verify:** Local + Temporal `PRE_DISPATCH` vs `DISPATCHED`/`UNKNOWN`
+  (`max_attempts=1` + `OUTCOME_UNKNOWN`), `Mediation.NONE` sandbox gate,
+  `/api/callables?contract=`.
+
+## Remaining Milestones (`M4 -> M8`)
+
 - **`M4` — Programs, `lumora.graph@1` & Lockfiles (`DP5 -> DP6`, BIG DELETE GATE):**
   - *Build:* v4 `ProgramRuntime`, `Slot`/`ProgramSlot`/`CallBinding`,
     `lumora.graph@1` (`CallStep`, 3-scope state, lexical-order parallel writes,

@@ -2,7 +2,6 @@ from typing import ClassVar
 
 from lumora.elements.specification import BaseElementSpec
 from lumora.resources.domain.categories import ResourceCategory
-from plugins.mcp.elements.mcp_server_client.card_builder import McpProviderCardBuilder
 from plugins.mcp.elements.mcp_server_client.config import McpProviderConfig
 from plugins.mcp.elements.mcp_server_client.identifiers import META, Identifier
 from plugins.mcp.elements.mcp_server_client.mcp_provider_factory import McpProviderFactory
@@ -25,4 +24,3 @@ class McpProviderElementSpec(BaseElementSpec):
     factory_cls = McpProviderFactory
     tags = META.tags
     validator_cls = McpProviderValidator
-    card_builder_cls = McpProviderCardBuilder

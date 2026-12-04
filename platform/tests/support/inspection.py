@@ -4,7 +4,6 @@ import hashlib
 
 from pydantic import Field
 
-from lumora.elements.cards.default import DefaultCardBuilder
 from lumora.elements.catalog.element_registry import ElementRegistry
 from lumora.elements.domain.cards import Capability
 from lumora.elements.hints import ReadOnlyHint
@@ -54,23 +53,15 @@ class ModelValidator(BaseElementValidator):
         )
 
 
-class ModelCard(DefaultCardBuilder):
-    def build(self, input):
-        return (
-            super()
-            .build(input)
-            .model_copy(
-                update={
-                    "capabilities": [Capability(name="model_label", description=input.config.label)]
-                }
-            )
-        )
-
-
 class InspectedModelSpec(OverlayMockSpec):
     config_schema = InspectedModelConfig
     validator_cls = ModelValidator
-    card_builder_cls = ModelCard
+
+    @staticmethod
+    def build_card(meta, card):
+        return card.model_copy(
+            update={"capabilities": [Capability(name="model_label", description=meta.config.label)]}
+        )
 
 
 class AgentValidator(BaseElementValidator):

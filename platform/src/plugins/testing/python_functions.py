@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from lumora.async_work import await_owned
 from lumora.elements.operation import BaseOperation, OperationContext
-from plugins.processes import network_environment
+from lumora.operations.host.processes import network_environment
 from plugins.testing.contracts import (
     EvaluationFailure,
     PythonFunctionConfig,

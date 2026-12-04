@@ -88,6 +88,8 @@ class PlatformSettings(WorkflowAccessSettings):
     receiver_module: str = ""
     reconcile_interval: float = Field(default=2, ge=0.05)
     submission_timeout_seconds: float = Field(default=30, ge=0.1, le=300, allow_inf_nan=False)
+    allowed_egress_hosts: tuple[str, ...] = ()
+    allow_private_egress: bool = False
     work_limits: WorkLimits | None = None
     event_sources_enabled: bool = False
     http_timeout: float = Field(default=10, gt=0)

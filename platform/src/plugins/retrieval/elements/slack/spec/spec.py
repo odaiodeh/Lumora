@@ -1,4 +1,3 @@
-from lumora.elements.retrieval.card_builder import RetrieverCardBuilder
 from lumora.elements.specification import BaseElementSpec
 from lumora.resources.domain.categories import ResourceCategory
 
@@ -17,4 +16,3 @@ class SlackRetrieverElementSpec(BaseElementSpec):
     config_schema = SlackRetrieverConfig
     factory_cls = SlackRetrieverFactory
     tags = META.tags
-    card_builder_cls = RetrieverCardBuilder

@@ -20,7 +20,7 @@ Authentication uses the same hint-driven OAuth flow as MCP providers:
 from typing import Any, Dict, Literal, Optional
 
 from a2a.types import AgentCard
-from pydantic import Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 from lumora.elements.hints import (
     ActionHint,
@@ -36,12 +36,11 @@ from lumora.elements.hints import (
     SelectionType,
     combine_hints,
 )
-from lumora.elements.providers.base_config import ProviderBaseConfig
 from lumora.services.auth.credentials.models import StaticAuthMethod
 from plugins.a2a.elements.a2a_client.identifiers import Identifier
 
 
-class A2AProviderConfig(ProviderBaseConfig):
+class A2AProviderConfig(BaseModel):
     """
     A2A Provider — connects to a remote A2A-protocol agent.
 
@@ -52,27 +51,14 @@ class A2AProviderConfig(ProviderBaseConfig):
     the only fields callers configure themselves.
     """
 
+    model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
+
     type: Literal[Identifier.TYPE] = Identifier.TYPE
 
     base_url: HttpUrl = Field(
         description="Base URL of the A2A agent (e.g., http://localhost:10000)",
         title="Base URL",
-        json_schema_extra=combine_hints(
-            ActionHint(
-                action_uid="a2a.validate_connection",
-                hint_type=HintType.VALIDATE,
-                field_mapping="is_reachable",
-                dependencies={
-                    "base_url": "base_url",
-                    "credential_token": "credential_token",
-                    "bearer_token": "bearer_token",
-                    "server_identifier": "server_identifier",
-                    "auth_method": "auth_method",
-                    "additional_headers": "additional_headers",
-                },
-            ),
-            CardHint(contexts=[CardContext.CUSTOM]),
-        ),
+        json_schema_extra=CardHint(contexts=[CardContext.CUSTOM]).to_hints(),
     )
 
     agent_card: Optional[AgentCard] = Field(

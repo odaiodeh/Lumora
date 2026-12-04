@@ -25,3 +25,14 @@ DEFAULT_PLUGINS = (
     "plugins.verification.plugin",
     "plugins.web.plugin",
 )
+
+DEFAULT_V4_PLUGINS = (
+    "plugins.auth.v4",
+    "plugins.openai.v4",
+    "plugins.openai_compatible.v4",
+    "plugins.gemini.v4",
+    "plugins.mcp.v4",
+    "plugins.retrieval.v4",
+    "plugins.ssh.v4",
+    "plugins.openshift.v4",
+)

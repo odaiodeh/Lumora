@@ -11,10 +11,11 @@ from pydantic import ValidationError
 
 from lumora.async_work import await_owned
 from lumora.elements.catalog.element_registry import ElementRegistry
-from lumora.elements.construction.categories import CategoryBuilders
 from lumora.elements.construction.context import ElementBuildContext
+from lumora.elements.construction.references import references, resolve_reference_value
 from lumora.elements.construction.resolver import ElementBundleResolver
 from lumora.elements.construction.secrets import ConfigurationSecrets
+from lumora.elements.exceptions import PluginConfigurationError
 from lumora.elements.instances import ElementInstances
 from lumora.elements.lifecycle import ElementPreparation
 from lumora.elements.specification import BaseElementSpec
@@ -23,6 +24,73 @@ from lumora.resources.domain.bundles import ElementBundle
 from lumora.resources.domain.construction import ResourceSpec
 from lumora.resources.domain.references import Ref
 from lumora.resources.secrets import configuration_secret_references
+from lumora.services.auth.credentials.models import StaticAuthMethod
+
+
+def build_element_entry(
+    element_registry: ElementRegistry,
+    category: Any,
+    resource_spec: ResourceSpec,
+    session_registry: ElementInstances,
+    deps: ElementBuildContext | None = None,
+) -> Any:
+    """Construct and register a single legacy v3 element entry directly from ElementRegistry."""
+    spec = element_registry.get_spec(category, resource_spec.type)
+    try:
+        factory_cls = element_registry.get_factory_class(category, resource_spec.type)
+        schema_cls = element_registry.get_schema(category, resource_spec.type)
+    except KeyError as exc:
+        raise PluginConfigurationError(
+            f"No plugin for {category!r} type={resource_spec.type!r}",
+            resource_spec.config.model_dump(),
+        ) from exc
+
+    raw = resource_spec.config.model_dump(exclude_unset=True)
+    try:
+        validated = schema_cls.model_validate(raw, by_name=True) if schema_cls else raw
+    except ValidationError as exc:
+        raise PluginConfigurationError(
+            f"Config validation failed for {category}/{resource_spec.type}: {exc}", raw
+        ) from exc
+
+    factory = factory_cls()
+    if not factory.accepts(cfg=validated, element_type=resource_spec.type):
+        raise PluginConfigurationError(
+            f"{factory_cls.__name__} rejects element type {resource_spec.type!r}",
+            validated,
+        )
+
+    cfg = resource_spec.config
+    extra: dict[str, Any] = {
+        name: resolve_reference_value(getattr(cfg, name), session_registry)
+        for name in type(cfg).model_fields
+        if any(references(getattr(cfg, name)))
+    }
+    server_id = (getattr(cfg, "server_identifier", "") or "").rstrip("/")
+    scheme_type = getattr(cfg, "scheme_type", "") or ""
+    if (
+        server_id
+        and server_id not in StaticAuthMethod.values()
+        and deps is not None
+        and deps.auth_service is not None
+        and deps.execution_ctx is not None
+    ):
+        ctx_holder = deps.execution_ctx
+        extra["auth_credential"] = deps.auth_service.bind_lazy(
+            lambda _h=ctx_holder: _h.context.credential_user_id(),
+            server_id,
+            scheme_type,
+        )
+
+    try:
+        instance = factory.create(validated, deps=deps, **extra)
+    except Exception as exc:
+        raise PluginConfigurationError(
+            f"{factory_cls.__name__}.create() failed: {exc}", validated
+        ) from exc
+
+    session_registry.register(category, resource_spec.rid.ref, instance, spec, resource_spec)
+    return instance
 
 
 @dataclass(frozen=True)
@@ -36,7 +104,6 @@ class BuiltElement:
 class ElementBundleBuilder:
     def __init__(self, registry: ElementRegistry) -> None:
         self._registry = registry
-        self._builders = CategoryBuilders(registry).resource_builders
 
     @asynccontextmanager
     async def build(
@@ -88,8 +155,8 @@ class ElementBundleBuilder:
                 )
 
                 def construct() -> None:
-                    instance = self._builders[resource.key.category].build_resource(
-                        spec, registry, deps
+                    instance = build_element_entry(
+                        self._registry, resource.key.category, spec, registry, deps
                     )
                     if not any(existing is instance for existing, _ in owned):
                         owned.append((instance, protected))

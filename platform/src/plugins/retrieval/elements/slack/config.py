@@ -1,17 +1,18 @@
 from typing import Literal
 
-from pydantic import Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 from lumora.elements.hints import CardContext, CardHint
-from lumora.elements.retrieval.base_config import BaseRetrieverConfig
 
 from .identifiers import Identifier
 
 
-class SlackRetrieverConfig(BaseRetrieverConfig):
+class SlackRetrieverConfig(BaseModel):
     """
     Retrieves messages from Slack via an API endpoint.
     """
+
+    model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
 
     type: Literal[Identifier.TYPE] = Identifier.TYPE
     api_url: HttpUrl = Field(description="URL of the configured external Slack query API")

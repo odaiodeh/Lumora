@@ -1,14 +1,11 @@
-"""Shared configuration and graph metadata, independent of concrete SDK schemas."""
+"""Shared configuration metadata, independent of concrete SDK schemas."""
 
 from datetime import datetime
-from typing import Self
-from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, SerializeAsAny, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SerializeAsAny
 
-from lumora.executions.domain.preferences import ExecutionSelection, ResourceExecutionDefaults
-from lumora.programs.domain.metadata import StepMeta
-from lumora.resources.domain.references import ConditionRef, NodeRef, Ref
+from lumora.executions.domain.preferences import ResourceExecutionDefaults
+from lumora.resources.domain.references import Ref
 
 
 class BlueprintExecutionStats(BaseModel):
@@ -44,23 +41,3 @@ class ResourceSpec[T: BaseModel](BaseModel):
     type: str
     config: SerializeAsAny[T]
     execution: ResourceExecutionDefaults = Field(default_factory=ResourceExecutionDefaults)
-
-
-class StepDef(BaseModel):
-    """Blueprint step authoring data, independent of concrete integration schemas."""
-
-    model_config = ConfigDict(extra="forbid")
-    uid: str = Field(default_factory=lambda: f"s_{uuid4().hex[:8]}")
-    after: str | list[str] | None = None
-    node: NodeRef
-    exit_condition: ConditionRef | None = None
-    branches: dict | None = None
-    meta: StepMeta = Field(default_factory=StepMeta)
-    execution: ExecutionSelection | None = None
-    condition_execution: ExecutionSelection | None = None
-
-    @model_validator(mode="after")
-    def require_condition_for_placement(self) -> Self:
-        if self.condition_execution is not None and self.exit_condition is None:
-            raise ValueError("Condition placement requires an exit condition")
-        return self

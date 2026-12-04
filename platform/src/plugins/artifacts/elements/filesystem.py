@@ -23,7 +23,7 @@ from lumora.services.artifacts.ports import (
     FileSource,
 )
 from lumora.services.workspaces.domain.files import WorkspaceFile
-from plugins.workspaces import WorkspacePaths
+from lumora.operations.host.workspaces import WorkspacePaths
 
 
 class WorkspaceFileSystem:

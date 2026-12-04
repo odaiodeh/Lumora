@@ -65,53 +65,6 @@ async def test_action_transport_trusts_authenticated_identity_and_preserves_safe
             assert "private" not in failed.text
 
 
-async def test_configured_model_actions_use_real_async_settings_and_existing_schemas(
-    secret_settings, mongo_database
-):
-    await mongo_database.admin_config.insert_one(
-        {
-            "key": "openai_model_capabilities",
-            "value": {
-                "capabilities": {
-                    "fixture": {"reasoning": ["low"]},
-                    "fixture-mini": {"reasoning": ["minimal"]},
-                }
-            },
-        }
-    )
-    settings = secret_settings.model_copy(update={"admin_config_database": mongo_database.name})
-    async with team_api(settings, redis_uri()) as team:
-        alice = team.clients["alice"]
-        metadata = await alice.get(
-            "/api/actions/actions.list", params={"category": "llms", "type": "openai"}
-        )
-        assert metadata.status_code == 200
-        assert {item["uid"] for item in metadata.json()["actions"]} == {
-            "openai.get_models",
-            "openai.get_reasoning_levels",
-        }
-        models = await alice.post(
-            "/api/actions/action.execute",
-            json={"uid": "openai.get_models", "inputData": {}, "userId": "ignored"},
-        )
-        assert models.status_code == 200 and models.json()["models"] == [
-            "fixture",
-            "fixture-mini",
-        ], models.text
-        levels = await alice.post(
-            "/api/actions/action.execute",
-            json={
-                "uid": "openai.get_reasoning_levels",
-                "inputData": {"model_name": "fixture-mini-new"},
-            },
-        )
-        assert levels.json()["reasoning_levels"] == ["minimal"] and levels.json()["model_found"]
-        empty = await alice.get(
-            "/api/actions/actions.list", params={"category": "nodes", "type": "mock_agent_node"}
-        )
-        assert empty.status_code == 200 and empty.json()["actions"] == []
-
-
 async def test_credential_actions_never_use_request_authored_users_or_return_raw_tokens(
     secret_settings, mongo_database
 ):

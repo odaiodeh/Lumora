@@ -11,7 +11,8 @@ from lumora.elements.catalog.element_registry import ElementRegistry
 from lumora.programs.templates.contracts import BlueprintExecutionSettings
 from lumora.programs.templates.models.prompt_shortcuts import PromptShortcuts
 from lumora.resources.domain.categories import ResourceCategory
-from lumora.resources.domain.construction import BlueprintResource, ResourceSpec, StepDef
+from lumora.programs.domain.metadata import StepDef
+from lumora.resources.domain.construction import BlueprintResource, ResourceSpec
 from lumora.resources.domain.references import Ref
 
 

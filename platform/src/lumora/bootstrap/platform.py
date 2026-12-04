@@ -32,8 +32,10 @@ from lumora.bootstrap.settings.platform_settings import (
 )
 from lumora.bootstrap.settings.receiver_settings import CredentialBackend
 from lumora.bootstrap.settings.tracing_settings import TracingBackend
+from lumora.bootstrap.v4 import compose_v4_resources
 from lumora.bootstrap.work_budgets import admit_work
 from lumora.bootstrap.workflow_access import WorkflowAccessComponents
+from lumora.resources.adapters.http_pool import DestinationPolicy
 from lumora.elements.catalog.element_registry import ElementRegistry
 from lumora.elements.catalog.service import CatalogService
 from lumora.elements.construction.secrets import ConfigurationSecrets
@@ -521,6 +523,16 @@ async def compose_platform(
             await await_owned(asyncio.gather(task, return_exceptions=True))
 
         resources.push_async_callback(stop_reconciliation)
+        v4_resources = await resources.enter_async_context(
+            compose_v4_resources(
+                database=database,
+                encryption_key=settings.credential_encryption_key.get_secret_value() or None,
+                destination_policy=DestinationPolicy(
+                    allowed_hosts=frozenset(settings.allowed_egress_hosts),
+                    allow_private_networks=settings.allow_private_egress,
+                ),
+            )
+        )
         yield HttpServices(
             programs,
             executions,
@@ -585,4 +597,8 @@ async def compose_platform(
             )
             if verifications is not None
             else None,
+            v4_catalog=v4_resources.catalog,
+            v4_resources=v4_resources.library,
+            v4_resource_probe=v4_resources.probe,
+            v4_host_ports=v4_resources.host_ports,
         )

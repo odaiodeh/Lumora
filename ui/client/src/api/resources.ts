@@ -72,12 +72,20 @@ export interface ResourcePage {
 export async function listResourcePage(params: {
   category?: string; offset?: number; limit?: number; teamId?: string; signal?: AbortSignal;
 }): Promise<ResourcePage> {
-  const { signal, ...query } = params;
-  return (await axios.get<ResourcePage>('/resources', { params: query, signal })).data;
+  const result = await listResources(params);
+  return {
+    resources: result.resources,
+    total: result.pagination.total,
+    offset: result.pagination.offset,
+    limit: result.pagination.limit,
+  };
 }
 
 export async function getResourceSnapshotSource(resourceId: string, teamId?: string, signal?: AbortSignal): Promise<ResourceInstance> {
-  return (await axios.get<ResourceInstance>(`/resources/${encodeURIComponent(resourceId)}`, { params: { teamId }, signal })).data;
+  return (await axios.get<ResourceInstance>('/resources/resource.get', {
+    params: { resourceId, teamId },
+    signal,
+  })).data;
 }
 
 export interface BuiltinsListResponse {

@@ -1,6 +1,5 @@
 from lumora.programs.graph_elements import GraphElementSpec
 from lumora.resources.domain.categories import ResourceCategory
-from plugins.agents.elements.custom_agent.card_builder import CustomAgentCardBuilder
 from plugins.agents.elements.custom_agent.config import CustomAgentNodeConfig
 from plugins.agents.elements.custom_agent.custom_agent import CustomAgentNode
 from plugins.agents.elements.custom_agent.custom_agent_node_factory import (
@@ -23,4 +22,3 @@ class CustomAgentNodeElementSpec(GraphElementSpec):
     writes = CustomAgentNode.total_writes()
     tags = META.tags
     validator_cls = CustomAgentNodeValidator
-    card_builder_cls = CustomAgentCardBuilder

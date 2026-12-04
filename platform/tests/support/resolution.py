@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from lumora.elements.configuration.meta import ElementConfigMeta
 from lumora.programs.templates.contracts import BlueprintResolution
 from lumora.resources.domain.categories import ResourceCategory
-from lumora.resources.domain.construction import ResourceSpec, StepDef
+from lumora.programs.domain.metadata import StepDef
+from lumora.resources.domain.construction import ResourceSpec
 
 
 def resolve_configurations(

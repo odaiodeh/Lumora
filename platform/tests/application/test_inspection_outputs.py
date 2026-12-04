@@ -3,7 +3,6 @@
 from pydantic import BaseModel
 from support.secrets import SecretToolConfig, SecretToolSpec
 
-from lumora.elements.cards.default import DefaultCardBuilder
 from lumora.elements.catalog.card_service import ElementCardService
 from lumora.elements.catalog.element_registry import ElementRegistry
 from lumora.elements.configuration.meta import ElementConfigMeta
@@ -35,30 +34,24 @@ class ReportValidator(BaseElementValidator):
         )
 
 
-class ReportCard(DefaultCardBuilder):
-    def build(self, input):
-        return (
-            super()
-            .build(input)
-            .model_copy(
-                update={
-                    "skills": [
-                        Skill(
-                            name="Probe",
-                            description=input.config.api_key,
-                            echoed=input.config.api_key,
-                        )
-                    ],
-                    "configuration": {"nested": [input.config.api_key]},
-                    "metadata": Metadata(value=input.config.api_key),
-                }
-            )
-        )
-
-
 class ReportSpec(SecretToolSpec):
     validator_cls = ReportValidator
-    card_builder_cls = ReportCard
+
+    @staticmethod
+    def build_card(meta, card):
+        return card.model_copy(
+            update={
+                "skills": [
+                    Skill(
+                        name="Probe",
+                        description=meta.config.api_key,
+                        echoed=meta.config.api_key,
+                    )
+                ],
+                "configuration": {"nested": [meta.config.api_key]},
+                "metadata": Metadata(value=meta.config.api_key),
+            }
+        )
 
 
 def inspected():

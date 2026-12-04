@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 import asyncio
 import logging
+from typing import Any
 
 from mcp.types import Tool
-from pydantic import HttpUrl
+from pydantic import HttpUrl, JsonValue
 
+from lumora.sdk import Effects, ToolCallResult, ToolDefinition
 from lumora.services.auth.credentials.credential import AuthCredential
 from lumora.services.auth.errors import AuthNotConfiguredError
-from plugins.mcp.elements.mcp_proxy.mcp_proxy_tool import McpProxyTool
+from lumora.services.interactions.tools.models import ToolAccessMode
 from plugins.mcp.elements.mcp_server_client.mcp_server_client import McpServerClient
 from plugins.mcp.elements.mcp_server_client.provider_tool_registry import (
     ProviderToolRegistry,
@@ -16,6 +19,26 @@ from plugins.mcp.elements.mcp_server_client.provider_tool_registry import (
 from plugins.mcp.elements.mcp_server_client.transport.enums import McpTransportType
 
 logger = logging.getLogger(__name__)
+
+
+class _McpToolSourceExecutable:
+    """Executable tool adapter delegating directly to McpProvider.call_tool()."""
+
+    def __init__(self, provider: McpProvider, definition: ToolDefinition) -> None:
+        self._provider = provider
+        self.name = definition.name
+        self.description = definition.description or definition.name
+        self.args_schema: dict[str, Any] = dict(definition.input_schema)
+        self.access_mode = ToolAccessMode.WRITE
+
+    def get_args_schema_json(self) -> dict[str, Any]:
+        return dict(self.args_schema)
+
+    async def run(self, *args: Any, **kwargs: Any) -> Any:
+        result = await self._provider.call_tool(self.name, kwargs)
+        if result.is_error:
+            raise RuntimeError(result.error_message or f"MCP tool {self.name!r} failed")
+        return result.output
 
 
 class McpProvider:
@@ -61,7 +84,7 @@ class McpProvider:
         self.headers = headers or {}
         self.transport_type = transport_type
         self._auth = auth
-        self._tools: list[McpProxyTool] = []
+        self._tools: list[Tool] = []
         self._initialized = False
         self._initialization_lock = asyncio.Lock()
 
@@ -122,16 +145,7 @@ class McpProvider:
         for tool_name in self.tool_names:
             cached_tool_info = self._tool_registry.get_cached_tool_by_name(tool_name)
             if cached_tool_info:
-                tool = McpProxyTool.create_with_cached_schema(
-                    tool_name,
-                    self.mcp_url,
-                    cached_tool_info,
-                    headers=self.headers,
-                    transport_type=self.transport_type,
-                    header_provider=self._get_current_headers,
-                    auth_credential=self._auth,
-                )
-                self._tools.append(tool)
+                self._tools.append(cached_tool_info)
             else:
                 logging.warning(f"Tool '{tool_name}' not found in available tools")
 
@@ -153,43 +167,68 @@ class McpProvider:
         """
         return self._tool_registry.get_cached_tool_by_name(tool_name)
 
-    async def get_tools(self) -> list[McpProxyTool]:
-        """
-        Retrieve all available MCP proxy tools.
+    async def get_tools(self) -> list[Any]:
+        """Retrieve executable tool wrappers delegating to ToolSource.call_tool()."""
+        definitions = await self.list_tools()
+        return [_McpToolSourceExecutable(self, definition) for definition in definitions]
 
-        Returns the complete list of tool instances created by this
-        provider. Automatically initializes the provider if not already
-        done, discovering tools from the server on first access.
-
-        Returns:
-            List of McpProxyTool instances ready for execution
-        """
-        # Ensure tools are initialized before returning
-        if not self._initialized:
-            await self._initialize_tools()
-        return self._tools
-
-    async def get_tool_by_name(self, name: str) -> McpProxyTool | None:
-        """
-        Find a specific tool by its name.
-
-        Searches the provider's tool collection for a tool with the
-        exact specified name. Automatically initializes the provider
-        if needed to discover available tools.
-
-        Args:
-            name: Exact name of the tool to find
-
-        Returns:
-            McpProxyTool instance if found, None if no match
-        """
-        # Ensure tools are initialized before searching
-        if not self._initialized:
-            await self._initialize_tools()
-        for tool in self._tools:
+    async def get_tool_by_name(self, name: str) -> Any | None:
+        """Find an executable tool wrapper by name."""
+        for tool in await self.get_tools():
             if tool.name == name:
                 return tool
         return None
+
+    async def list_tools(self) -> tuple[ToolDefinition, ...]:
+        """Implement lumora.sdk.ToolSource.list_tools()."""
+        if not self._initialized:
+            await self._initialize_tools()
+        defs: list[ToolDefinition] = []
+        for tool in self._tools:
+            raw_schema = getattr(tool, "inputSchema", None)
+            schema: dict[str, JsonValue] = (
+                dict(raw_schema) if isinstance(raw_schema, dict) else {"type": "object"}
+            )
+            defs.append(
+                ToolDefinition(
+                    name=tool.name,
+                    description=tool.description or "",
+                    input_schema=schema,
+                    effects=Effects.UNSAFE,
+                )
+            )
+        return tuple(defs)
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: Mapping[str, JsonValue],
+    ) -> ToolCallResult:
+        """Implement lumora.sdk.ToolSource.call_tool() against the live MCP server."""
+        headers = await self._get_current_headers()
+        async with McpServerClient(
+            mcp_url=self.mcp_url,
+            headers=headers,
+            transport_type=self.transport_type,
+        ) as mcp_client:
+            result = await mcp_client.call_tool(name, dict(arguments))
+        if bool(getattr(result, "isError", False)):
+            return ToolCallResult(
+                output=None,
+                is_error=True,
+                error_message=f"MCP tool {name!r} execution failed",
+            )
+        content = getattr(result, "content", None) or []
+        texts = [
+            getattr(item, "text", None)
+            for item in content
+            if isinstance(getattr(item, "text", None), str)
+        ]
+        if len(texts) == 1:
+            return ToolCallResult(output=texts[0])
+        if texts:
+            return ToolCallResult(output="\n".join(texts))
+        return ToolCallResult(output=None)
 
     async def refresh_tools(self) -> None:
         """

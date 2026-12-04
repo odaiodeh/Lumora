@@ -19,11 +19,30 @@ from lumora.elements.workloads.domain import AgentResult, Task
 from lumora.programs.graph.capabilities.messaging import GraphMessagingMixin
 from lumora.programs.graph.capabilities.workloads import GraphWorkloadMixin
 from lumora.programs.graph.state.state_view import StateView
-from lumora.services.interactions.tools.models import HITLMode
+from lumora.sdk import ToolDefinition as SdkToolDefinition
+from lumora.sdk import ToolSource
+from lumora.services.interactions.tools.models import HITLMode, ToolAccessMode
 from plugins.mas.elements.builtin.retriever import RetrieverTool
 from plugins.mas.elements.builtin.time import GetCurrentTimeTool
 
 logger = logging.getLogger(__name__)
+
+
+class _ToolSourceBaseTool(BaseTool):
+    """Executable BaseTool adapter delegating directly to a lumora.sdk.ToolSource."""
+
+    def __init__(self, source: ToolSource, definition: SdkToolDefinition) -> None:
+        self._source = source
+        self.name = definition.name
+        self.description = definition.description or definition.name
+        self.args_schema = dict(definition.input_schema)
+        self.access_mode = ToolAccessMode.WRITE
+
+    async def run(self, *args: Any, **kwargs: Any) -> Any:
+        result = await self._source.call_tool(self.name, kwargs)
+        if result.is_error:
+            raise RuntimeError(result.error_message or f"Tool {self.name!r} failed")
+        return result.output
 
 
 class CustomAgentNode(
@@ -111,9 +130,13 @@ class CustomAgentNode(
         if self._include_builtin_tools:
             all_tools.extend(self._create_builtin_tools())
 
-        # 3. MCP tools from all providers
+        # 3. MCP tools from all providers via ToolSource
         for provider in self.mcp_providers:
-            all_tools.extend(await provider.get_tools())
+            if isinstance(provider, ToolSource):
+                for tool_def in await provider.list_tools():
+                    all_tools.append(_ToolSourceBaseTool(provider, tool_def))
+            else:
+                all_tools.extend(await provider.get_tools())
 
         return all_tools
 

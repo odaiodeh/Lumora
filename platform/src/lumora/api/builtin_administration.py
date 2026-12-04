@@ -12,7 +12,6 @@ from lumora.api.dependencies import (
     human_principal,
 )
 from lumora.api.edit_locks import Acquisition, Released, Renewal, holder_view
-from lumora.api.resources import CreateResource
 from lumora.executions.domain.preferences import ResourceExecutionDefaults
 from lumora.resources.authoring import ResourcePage, ResourceView
 from lumora.resources.builtins import BuiltinAdministration
@@ -35,7 +34,13 @@ def administration(
 type Service = Annotated[BuiltinAdministration, Depends(administration)]
 
 
-class CreateBuiltin(CreateResource):
+class CreateBuiltin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    category: ResourceCategory
+    type_key: str = Field(alias="type", min_length=1)
+    name: str = Field(min_length=1)
+    config: dict[str, JsonValue]
+    execution: ResourceExecutionDefaults = Field(default_factory=ResourceExecutionDefaults)
     public: bool = False
 
 

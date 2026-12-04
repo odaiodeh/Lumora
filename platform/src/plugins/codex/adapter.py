@@ -16,7 +16,7 @@ from lumora.elements.coding.contracts import (
 )
 from plugins.codex.config import CodexConfig
 from plugins.codex.identifiers import CodexSandboxMode
-from plugins.processes import network_environment
+from lumora.operations.host.processes import network_environment
 
 
 class CodexCodingAgent:

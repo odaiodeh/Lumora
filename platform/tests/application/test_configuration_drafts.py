@@ -15,7 +15,7 @@ from support.draft_configuration import (
 )
 from support.secrets import MemorySecretStore
 
-from lumora.elements.construction.categories import CategoryBuilders
+from lumora.elements.construction.builder import build_element_entry
 from lumora.elements.construction.secrets import ConfigurationSecrets
 from lumora.elements.instances import ElementInstances
 from lumora.programs.service import ProgramContractError
@@ -217,6 +217,5 @@ def test_normal_factory_revalidation_accepts_canonical_names_after_alias_normali
         rid=ToolRef("aliased"), name="Aliased", type="draft_dependency", config=configuration
     )
     registry = ElementInstances()
-    builder = CategoryBuilders(application.elements).resource_builders[ResourceCategory.TOOL]
-    built = builder.build_resource(resource, registry)
+    built = build_element_entry(application.elements, ResourceCategory.TOOL, resource, registry)
     assert built.value == "built"

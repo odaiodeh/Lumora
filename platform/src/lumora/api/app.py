@@ -3,7 +3,7 @@ from lumora.api.administration import router as administration_router
 """FastAPI routers delegate to application services and own no execution loop."""
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -46,9 +46,11 @@ from lumora.api.ui_blueprints import router as ui_blueprints_router
 from lumora.api.ui_resources import router as ui_resources_router
 from lumora.api.ui_session_streams import router as ui_session_streams_router
 from lumora.api.ui_sessions import router as ui_sessions_router
+from lumora.api.v4_resources import router as v4_resources_router
 from lumora.api.verification_access import router as verification_access_router
 from lumora.api.verification_auth import EvidenceAuthenticator
 from lumora.api.verifications import router as verifications_router
+from lumora.catalog import Catalog
 from lumora.elements.catalog.service import CatalogService
 from lumora.elements.construction.snapshots import (
     ResourceSnapshotConflict,
@@ -101,6 +103,8 @@ from lumora.resources.errors import (
     ResourceStorageError,
 )
 from lumora.resources.inspection import ResourceInspectionService
+from lumora.resources.library import ResourceLibraryService
+from lumora.resources.probe import ResourceProbeService
 from lumora.services.access.administrators import AdministratorAccessUnavailable
 from lumora.services.access.credentials import WorkflowCredentialUnavailable
 from lumora.services.access.executions import ExecutionAccessUnavailable
@@ -183,6 +187,10 @@ def create_app(
     check_runs: CheckRunService | None = None,
     reviews: ReviewService | None = None,
     review_access: ReviewAccessService | None = None,
+    v4_catalog: Catalog | None = None,
+    v4_resources: ResourceLibraryService | None = None,
+    v4_resource_probe: ResourceProbeService | None = None,
+    v4_host_ports: Mapping[str, object] | None = None,
 ) -> FastAPI:
     """Resources are assembled inside lifespan, on the server's event loop."""
     if services_factory is None and (
@@ -216,6 +224,10 @@ def create_app(
             check_runs,
             reviews,
             review_access,
+            v4_catalog,
+            v4_resources,
+            v4_resource_probe,
+            v4_host_ports,
         )
     ):
         raise ValueError("A services factory cannot be combined with prebuilt services")
@@ -265,6 +277,10 @@ def create_app(
             check_runs=check_runs,
             reviews=reviews,
             review_access=review_access,
+            v4_catalog=v4_catalog,
+            v4_resources=v4_resources,
+            v4_resource_probe=v4_resource_probe,
+            v4_host_ports=v4_host_ports,
         )
     app.include_router(ui_sessions_router)
     app.include_router(ui_session_streams_router)
@@ -288,6 +304,7 @@ def create_app(
     app.include_router(administration_router)
     app.include_router(edit_locks_router)
     app.include_router(ui_resources_router)
+    app.include_router(v4_resources_router)
     app.include_router(resources_router)
     app.include_router(resource_inspection_router)
     app.include_router(blueprint_inspection_router)

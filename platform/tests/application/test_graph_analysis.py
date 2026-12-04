@@ -21,7 +21,7 @@ from lumora.programs.graph.validation.service import GraphValidationService
 from lumora.programs.graph.validation.settings import ValidationSettings
 from lumora.programs.templates.authoring import BlueprintAuthoringService
 from lumora.programs.templates.contracts import BlueprintDocument, BlueprintResolutionSource
-from lumora.resources.domain.construction import StepDef
+from lumora.programs.domain.metadata import StepDef
 from lumora.services.identity.domain import Identity
 
 

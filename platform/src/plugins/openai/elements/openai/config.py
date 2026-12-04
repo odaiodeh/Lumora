@@ -3,12 +3,9 @@ from typing import Any, Dict, Literal, Optional
 from pydantic import Field
 
 from lumora.elements.hints import (
-    ActionHint,
     CardContext,
     CardHint,
-    HintType,
     PropagateHint,
-    SelectionType,
     combine_hints,
 )
 from lumora.elements.models.base_config import BaseLLMConfig
@@ -28,19 +25,10 @@ class OpenAIConfig(BaseLLMConfig):
 
     type: Literal[Identifier.TYPE] = Identifier.TYPE
 
-    # Override base model_name to add the populate-from-action hint.
-    # The action fetches the model list live from the admin MODEL_CAPABILITIES config.
     model_name: str = Field(
         description="The OpenAI model ID to use for completions",
         json_schema_extra=combine_hints(
             CardHint(contexts=[CardContext.BUILTIN, CardContext.CUSTOM]),
-            ActionHint(
-                action_uid="openai.get_models",
-                hint_type=HintType.POPULATE,
-                field_mapping="models",
-                selection_type=SelectionType.MANUAL,
-                multi_select=False,
-            ),
             # Clear reasoning_effort whenever the model changes so a stale
             # level from the previous model isn't silently submitted.
             PropagateHint(to="reasoning_effort", value=""),
@@ -58,22 +46,9 @@ class OpenAIConfig(BaseLLMConfig):
         None,
         description=(
             "Reasoning effort level for the model. "
-            "Available options are fetched from the MODEL_CAPABILITIES admin "
-            "configuration based on the selected model. "
             "Leave empty to use the model's default."
         ),
-        json_schema_extra=combine_hints(
-            CardHint(contexts=[CardContext.BUILTIN, CardContext.CUSTOM]),
-            ActionHint(
-                action_uid="openai.get_reasoning_levels",
-                hint_type=HintType.POPULATE,
-                field_mapping="reasoning_levels",
-                selection_type=SelectionType.MANUAL,
-                multi_select=False,
-                # Populated after model_name is chosen.
-                dependencies={"model_name": "model_name"},
-            ),
-        ),
+        json_schema_extra=CardHint(contexts=[CardContext.BUILTIN, CardContext.CUSTOM]).to_hints(),
     )
 
     extra: Dict[str, Any] = Field(

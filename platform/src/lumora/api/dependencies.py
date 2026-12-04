@@ -1,6 +1,6 @@
 """Typed HTTP composition boundary and request-scoped identity dependencies."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Annotated
@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request
 
 from lumora.api.verification_auth import EvidenceAuthenticator
+from lumora.catalog import Catalog
 from lumora.elements.catalog.service import CatalogService
 from lumora.elements.construction.snapshots import SavedResourceResolver
 from lumora.executions.events import ProgramEventService
@@ -23,6 +24,8 @@ from lumora.programs.templates.queries import BlueprintQueryService
 from lumora.resources.authoring import ResourceAuthoringService
 from lumora.resources.builtins import BuiltinAdministration
 from lumora.resources.inspection import ResourceInspectionService
+from lumora.resources.library import ResourceLibraryService
+from lumora.resources.probe import ResourceProbeService
 from lumora.services.access.admission import WorkflowAccessService
 from lumora.services.actions.service import ActionsService
 from lumora.services.administration.service import ConfigurationService
@@ -87,6 +90,10 @@ class HttpServices:
     workflow_access: WorkflowAccessService | None = None
     configuration: ConfigurationService | None = None
     consents: ConsentService | None = None
+    v4_catalog: Catalog | None = None
+    v4_resources: ResourceLibraryService | None = None
+    v4_resource_probe: ResourceProbeService | None = None
+    v4_host_ports: Mapping[str, object] | None = None
 
 
 type ServicesFactory = Callable[[], AbstractAsyncContextManager[HttpServices]]
