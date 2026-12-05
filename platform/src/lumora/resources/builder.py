@@ -1,6 +1,5 @@
 """Single-attempt AsyncExitStack Resource DAG builder with ATTEMPT_SHARED & EDGE_ISOLATED (K-03)."""
 
-import annotationlib
 import inspect
 from collections.abc import AsyncIterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -11,23 +10,30 @@ from uuid import UUID
 from pydantic import JsonValue, ValidationError
 
 from lumora.catalog import Catalog, RefFieldDescriptor
-from lumora.resources.records import (
+from lumora.resources.errors import (
     CyclicResourceError,
-    RefEdge,
     ResourceAccessError,
     ResourceDagError,
     ResourceNotFoundError,
     ResourcePortMismatchError,
-    ResourceStore,
     ResourceValidationError,
-    SavedResource,
+    format_validation_error,
+)
+from lumora.resources.lifecycle import invoke_with_declared_host_ports, register_lifecycle
+from lumora.resources.refs import (
+    RefEdge,
+    extract_ref_edges,
+)
+from lumora.resources.secrets import (
     SecretCipher,
     collect_secret_strings,
-    extract_ref_edges,
-    format_validation_error,
     rehydrate_config,
 )
-from lumora.sdk import Scope, is_host_port
+from lumora.resources.store import (
+    ResourceStore,
+    SavedResource,
+)
+from lumora.sdk import Scope
 
 
 @dataclass(frozen=True)
@@ -50,148 +56,6 @@ class BuiltResourceGraph:
 
     def get(self, name: str) -> Any:
         return self.roots[name]
-
-
-async def _invoke_closer(closer: Any) -> None:
-    result = closer()
-    if inspect.isawaitable(result):
-        await result
-
-
-async def _register_lifecycle(stack: AsyncExitStack, constructed: Any) -> Any:
-    """Attach an async/sync context manager, async generator, or closeable to ``stack``."""
-    if inspect.isasyncgen(constructed):
-        try:
-            instance = await constructed.__anext__()
-        except BaseException:
-            await constructed.aclose()
-            raise
-
-        async def _exit_agen(exc_type: Any, exc: BaseException | None, tb: Any) -> bool:
-            try:
-                if exc is not None:
-                    try:
-                        await constructed.athrow(exc)
-                    except StopAsyncIteration:
-                        return False
-                    except BaseException as raised:
-                        if raised is exc:
-                            return False
-                        raise
-                    raise ResourceDagError(
-                        "Resource async generator must not yield after an exception"
-                    )
-                try:
-                    await constructed.__anext__()
-                except StopAsyncIteration:
-                    return False
-                raise ResourceDagError("Resource async generator must yield exactly once")
-            finally:
-                await constructed.aclose()
-
-        stack.push_async_exit(_exit_agen)
-        return instance
-
-    if hasattr(constructed, "__aenter__") and hasattr(constructed, "__aexit__"):
-        return await stack.enter_async_context(constructed)
-
-    if hasattr(constructed, "__enter__") and hasattr(constructed, "__exit__"):
-        return stack.enter_context(constructed)
-
-    aclose = getattr(constructed, "aclose", None)
-    if callable(aclose):
-        stack.push_async_callback(_invoke_closer, aclose)
-        return constructed
-
-    close = getattr(constructed, "close", None)
-    if callable(close):
-        stack.push_async_callback(_invoke_closer, close)
-        return constructed
-
-    return constructed
-
-
-def _resolve_param_annotation(fn: Any, param: inspect.Parameter) -> Any:
-    """Resolve a single parameter annotation without failing on unrelated unresolved hints."""
-    ann = param.annotation
-    if ann is inspect.Parameter.empty:
-        return None
-    if not isinstance(ann, str):
-        return ann
-    fn_globals = getattr(fn, "__globals__", None) or {}
-    try:
-        return eval(ann, fn_globals)  # noqa: S307
-    except Exception:
-        return None
-
-
-def invoke_with_declared_host_ports(
-    fn: Any,
-    cfg: Any,
-    deps: dict[str, Any],
-    *,
-    declared_host_ports: tuple[str, ...],
-    available_host_ports: Mapping[str, object],
-    catalog: Catalog,
-    owner_label: str,
-) -> Any:
-    """Invoke a Resource callable with ONLY declared, verified keyword-only host ports."""
-    sig = inspect.signature(fn, annotation_format=annotationlib.Format.FORWARDREF)
-    params = sig.parameters
-    kwargs: dict[str, Any] = {}
-
-    if "deps" in params:
-        kwargs["deps"] = deps
-
-    short_name_owners: dict[str, list[str]] = {}
-    for hp_key in declared_host_ports:
-        short_name = hp_key.split("@", 1)[0].split(".")[-1]
-        short_name_owners.setdefault(short_name, []).append(hp_key)
-
-    for hp_key in declared_host_ports:
-        if hp_key not in available_host_ports:
-            raise ResourceDagError(
-                f"{owner_label} requires declared @host_port {hp_key!r}, which was not supplied"
-            )
-        hp_instance = available_host_ports[hp_key]
-        hp_proto = catalog.runtime_host_port(hp_key)
-        if not isinstance(hp_instance, hp_proto):
-            raise ResourcePortMismatchError(
-                f"Supplied @host_port {hp_key!r} does not satisfy {hp_proto.__name__}"
-            )
-        short_name = hp_key.split("@", 1)[0].split(".")[-1]
-        matched_param_name: str | None = None
-        if hp_key in params:
-            matched_param_name = hp_key
-        elif short_name in params:
-            if len(short_name_owners[short_name]) > 1:
-                raise ResourceDagError(
-                    f"{owner_label} has ambiguous host port short name {short_name!r} "
-                    f"across declared host ports {short_name_owners[short_name]!r}"
-                )
-            matched_param_name = short_name
-
-        if matched_param_name is not None:
-            param = params[matched_param_name]
-            if param.kind is not inspect.Parameter.KEYWORD_ONLY:
-                raise ResourceDagError(
-                    f"{owner_label} host port parameter {matched_param_name!r} "
-                    "must be keyword-only (*, ...)"
-                )
-            if matched_param_name in kwargs:
-                raise ResourceDagError(
-                    f"{owner_label} parameter {matched_param_name!r} bound by multiple host ports"
-                )
-            annotated = _resolve_param_annotation(fn, param)
-            if isinstance(annotated, type) and is_host_port(annotated):
-                if not isinstance(hp_instance, annotated):
-                    raise ResourcePortMismatchError(
-                        f"Supplied @host_port {hp_key!r} does not satisfy parameter annotation "
-                        f"{annotated.__name__}"
-                    )
-            kwargs[matched_param_name] = hp_instance
-
-    return fn(cfg, **kwargs)
 
 
 class ResourceDagBuilder:
@@ -274,6 +138,50 @@ class ResourceDagBuilder:
 
         return records, edges_by_id
 
+    def _rehydrate_and_validate_config(
+        self,
+        rec: SavedResource,
+        collected_secrets: set[str],
+    ) -> Any:
+        raw_config: Mapping[str, JsonValue] = rec.config
+        if rec.sealed_secrets:
+            if self._cipher is None:
+                raise ResourceValidationError(
+                    f"Resource {rec.resource_id} ({rec.type_key}) has sealed secrets "
+                    "but no SecretCipher was configured"
+                )
+            hydrated, unsealed = rehydrate_config(rec.config, rec.sealed_secrets, self._cipher)
+            collected_secrets.update(unsealed)
+            raw_config = hydrated
+        cfg_model = self._catalog.runtime_config_model("resource", rec.type_key)
+        try:
+            cfg = cfg_model.model_validate(raw_config)
+        except ValidationError as exc:
+            raise ResourceValidationError(format_validation_error(rec.type_key, exc)) from None
+        collected_secrets.update(collect_secret_strings(cfg))
+        return cfg
+
+    @staticmethod
+    def _verify_built_ports(
+        instance: Any,
+        *,
+        resource_id: UUID,
+        type_key: str,
+        impl: Any,
+        required_proto: type,
+    ) -> None:
+        for port_cls in getattr(impl, "__lumora_provided_ports__", ()):
+            if not isinstance(instance, port_cls):
+                raise ResourcePortMismatchError(
+                    f"Built resource {resource_id} ({type_key}) does not implement "
+                    f"declared @port {port_cls.__name__}"
+                )
+        if not isinstance(instance, required_proto):
+            raise ResourcePortMismatchError(
+                f"Built resource {resource_id} ({type_key}) does not implement "
+                f"requested @port {required_proto.__name__}"
+            )
+
     async def _construct_node(
         self,
         resource_id: UUID,
@@ -288,7 +196,6 @@ class ResourceDagBuilder:
         stack: AsyncExitStack,
     ) -> Any:
         required_proto = self._catalog.runtime_port(required_port)
-
         if scope is Scope.ATTEMPT_SHARED and resource_id in shared_instances:
             cached = shared_instances[resource_id]
             if not isinstance(cached, required_proto):
@@ -302,7 +209,7 @@ class ResourceDagBuilder:
         desc = self._catalog.resource(rec.type_key)
         deps: dict[str, Any] = {}
         for edge in edges_by_id[resource_id]:
-            dep_instance = await self._construct_node(
+            deps[edge.concrete_path] = await self._construct_node(
                 edge.target_id,
                 required_port=edge.required_port,
                 scope=edge.scope,
@@ -313,26 +220,8 @@ class ResourceDagBuilder:
                 host_ports=host_ports,
                 stack=stack,
             )
-            deps[edge.concrete_path] = dep_instance
 
-        raw_config: Mapping[str, JsonValue] = rec.config
-        if rec.sealed_secrets:
-            if self._cipher is None:
-                raise ResourceValidationError(
-                    f"Resource {resource_id} ({rec.type_key}) has sealed secrets "
-                    "but no SecretCipher was configured"
-                )
-            hydrated, unsealed = rehydrate_config(rec.config, rec.sealed_secrets, self._cipher)
-            collected_secrets.update(unsealed)
-            raw_config = hydrated
-
-        cfg_model = self._catalog.runtime_config_model("resource", rec.type_key)
-        try:
-            cfg = cfg_model.model_validate(raw_config)
-        except ValidationError as exc:
-            raise ResourceValidationError(format_validation_error(rec.type_key, exc)) from None
-        collected_secrets.update(collect_secret_strings(cfg))
-
+        cfg = self._rehydrate_and_validate_config(rec, collected_secrets)
         impl = self._catalog.runtime_resource(rec.type_key)
         build_fn = getattr(impl, "build", None)
         fn = build_fn if callable(build_fn) else impl
@@ -351,22 +240,14 @@ class ResourceDagBuilder:
         )
         if inspect.isawaitable(raw):
             raw = await raw
-        instance = await _register_lifecycle(stack, raw)
-
-        # Verify constructed instance satisfies EVERY declared @port AND the requested @port.
-        provided_ports: tuple[type, ...] = getattr(impl, "__lumora_provided_ports__", ())
-        for port_cls in provided_ports:
-            if not isinstance(instance, port_cls):
-                raise ResourcePortMismatchError(
-                    f"Built resource {resource_id} ({rec.type_key}) does not implement "
-                    f"declared @port {port_cls.__name__}"
-                )
-        if not isinstance(instance, required_proto):
-            raise ResourcePortMismatchError(
-                f"Built resource {resource_id} ({rec.type_key}) does not implement "
-                f"requested @port {required_proto.__name__}"
-            )
-
+        instance = await register_lifecycle(stack, raw)
+        self._verify_built_ports(
+            instance,
+            resource_id=resource_id,
+            type_key=rec.type_key,
+            impl=impl,
+            required_proto=required_proto,
+        )
         if scope is Scope.ATTEMPT_SHARED:
             shared_instances[resource_id] = instance
         return instance

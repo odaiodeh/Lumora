@@ -13,7 +13,7 @@ import httpcore
 import httpx
 from pydantic import JsonValue
 
-from lumora.resources.records import DestinationDeniedError
+from lumora.resources.errors import DestinationDeniedError
 from lumora.sdk import HttpResponse
 
 _ALLOWED_DEFAULT_HEADERS = frozenset(

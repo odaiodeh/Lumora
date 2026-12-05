@@ -20,9 +20,10 @@ from lumora.operations.host import (
 from lumora.resources.adapters.http_pool import DestinationPolicy, HttpxClientPool
 from lumora.resources.adapters.ssh_transport import SubprocessSshTransport
 from lumora.resources.builder import ResourceDagBuilder
+from lumora.resources.errors import DestinationDeniedError
 from lumora.resources.library import ResourceLibraryService
 from lumora.resources.probe import ResourceProbeService
-from lumora.resources.records import DestinationDeniedError, InMemoryResourceStore
+from lumora.resources.store import InMemoryResourceStore
 from lumora.sdk import (
     ChatMessage,
     ChatRole,

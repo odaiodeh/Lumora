@@ -11,11 +11,13 @@ from pydantic import BaseModel
 from lumora.catalog import Catalog, TrustTierViolationError
 from lumora.resources.adapters.http_pool import HttpxClientPool
 from lumora.resources.builder import ResourceDagBuilder, RootRefRequest
-from lumora.resources.records import (
+from lumora.resources.errors import (
     CyclicResourceError,
-    InMemoryResourceStore,
     ResourceAccessError,
     ResourcePortMismatchError,
+)
+from lumora.resources.store import (
+    InMemoryResourceStore,
     SavedResource,
 )
 from lumora.sdk import (

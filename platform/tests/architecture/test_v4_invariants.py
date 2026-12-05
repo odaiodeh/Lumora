@@ -118,6 +118,23 @@ ACTIVE_DOCS = (
 
 MARKDOWN_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 TEXT_FENCE_RE = re.compile(r"```text\n(.*?)```", re.DOTALL)
+NOQA_SECURITY_RE = re.compile(r"#\s*noqa:\s*S\d+")
+
+V4_PRODUCTION_ROOTS = (
+    "lumora/sdk",
+    "lumora/catalog",
+    "lumora/resources",
+    "lumora/operations",
+    "lumora/programs",
+    "lumora/connections",
+    "lumora/budgets",
+    "lumora/admissions",
+    "lumora/policy",
+    "lumora/executions/gateway",
+    "plugins",
+)
+MAX_V4_MODULE_LINES = 450
+MAX_V4_FUNCTION_LINES = 90
 
 
 def _scan_forbidden_symbols(path: Path) -> set[str]:
@@ -328,3 +345,55 @@ def test_ascii_diagrams_respect_width_and_spaces_only():
                         f"{rel} diagram #{idx} line {line_no}: width {len(line)} > 95"
                     )
     assert not violations, "ASCII diagram hygiene violations:\n" + "\n".join(violations)
+
+
+def test_v4_production_code_hygiene_and_anti_slop_limits():
+    """Enforce SOLID/anti-slop limits on all v4 production modules and plugins."""
+    violations: list[str] = []
+    for rel_root in V4_PRODUCTION_ROOTS:
+        root = SOURCE_ROOT / rel_root
+        if not root.exists():
+            continue
+        for path in sorted(root.rglob("*.py")):
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            text = path.read_text()
+            lines = text.splitlines()
+            if len(lines) > MAX_V4_MODULE_LINES:
+                violations.append(
+                    f"{rel}: {len(lines)} lines exceeds max module budget ({MAX_V4_MODULE_LINES})"
+                )
+            for line_no, line in enumerate(lines, start=1):
+                if NOQA_SECURITY_RE.search(line):
+                    violations.append(f"{rel}:{line_no}: forbidden security lint suppression")
+
+            tree = ast.parse(text, filename=rel)
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    fn_len = (node.end_lineno or node.lineno) - node.lineno + 1
+                    if fn_len > MAX_V4_FUNCTION_LINES:
+                        violations.append(
+                            f"{rel}:{node.lineno} {node.name}(): {fn_len} lines exceeds max "
+                            f"function budget ({MAX_V4_FUNCTION_LINES})"
+                        )
+                    if not node.name.startswith("_"):
+                        params = (
+                            list(node.args.posonlyargs)
+                            + list(node.args.args)
+                            + list(node.args.kwonlyargs)
+                        )
+                        for param in params:
+                            if param.arg.startswith("_") and param.arg != "_":
+                                violations.append(
+                                    f"{rel}:{node.lineno} public {node.name}() leaks private "
+                                    f"parameter {param.arg!r}"
+                                )
+                elif (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id in {"eval", "exec"}
+                ):
+                    violations.append(f"{rel}:{node.lineno}: forbidden dynamic {node.func.id}()")
+
+    assert not violations, "v4 production anti-slop violations:\n" + "\n".join(
+        f"  {item}" for item in violations
+    )

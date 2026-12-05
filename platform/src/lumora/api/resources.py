@@ -9,9 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from lumora.api.dependencies import HttpServices, authenticated, get_services
 from lumora.catalog import Catalog, TrustTierViolationError, UnknownDescriptorError
-from lumora.resources.library import ResourceLibraryPage, ResourceLibraryService
-from lumora.resources.probe import ResourceProbeService
-from lumora.resources.records import (
+from lumora.resources.errors import (
     CyclicResourceError,
     DestinationDeniedError,
     ResourceAccessError,
@@ -20,10 +18,12 @@ from lumora.resources.records import (
     ResourceNotFoundError,
     ResourcePortMismatchError,
     ResourceProbeUnsupportedError,
-    ResourcePublicView,
     ResourceValidationError,
     ResourceVersionConflictError,
 )
+from lumora.resources.library import ResourceLibraryPage, ResourceLibraryService
+from lumora.resources.probe import ResourceProbeService
+from lumora.resources.store import ResourcePublicView
 from lumora.sdk import ProbeResult
 from lumora.services.identity.domain import Identity
 

@@ -7,7 +7,7 @@ from cryptography.fernet import Fernet
 
 
 class FernetSecretCipher:
-    """Fernet AEAD SecretCipher adapter implementing lumora.resources.records.SecretCipher."""
+    """Fernet AEAD SecretCipher adapter implementing lumora.resources.secrets.SecretCipher."""
 
     def __init__(self, key: str | bytes | None = None) -> None:
         if key is None:

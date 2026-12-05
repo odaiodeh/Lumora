@@ -13,13 +13,13 @@ from lumora.api.app import create_app
 from lumora.bootstrap.v4 import compose_v4_resources
 from lumora.catalog import Catalog
 from lumora.resources.adapters.http_pool import DestinationPolicy
-from lumora.resources.library import ResourceLibraryService
-from lumora.resources.probe import ResourceProbeService
-from lumora.resources.records import (
-    InMemoryResourceStore,
+from lumora.resources.errors import (
     ResourceProbeUnsupportedError,
     ResourceValidationError,
 )
+from lumora.resources.library import ResourceLibraryService
+from lumora.resources.probe import ResourceProbeService
+from lumora.resources.store import InMemoryResourceStore
 from lumora.sdk import (
     Plugin,
     ProbeResult,

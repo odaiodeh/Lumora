@@ -234,6 +234,26 @@ def get_reconcile_handler(obj: object) -> Callable[..., Any] | None:
     return None
 
 
+def _collect_host_port_keys(
+    host_ports: type | tuple[type, ...],
+    *,
+    role: str,
+    validated_key: str,
+) -> tuple[tuple[type, ...], tuple[str, ...]]:
+    hp_tuple = (host_ports,) if isinstance(host_ports, type) else tuple(host_ports)
+    hp_keys: list[str] = []
+    for hp_cls in hp_tuple:
+        if not is_host_port(hp_cls):
+            raise TypeError(
+                f"@{role} {validated_key!r} host_ports= entry {hp_cls!r} must be a @host_port"
+            )
+        hp_key = get_host_port_metadata(hp_cls).key
+        if hp_key in hp_keys:
+            raise ValueError(f"Duplicate @host_port {hp_key!r} in @{role} {validated_key!r}")
+        hp_keys.append(hp_key)
+    return hp_tuple, tuple(hp_keys)
+
+
 def resource_type[T: Any](
     key: str,
     *,
@@ -259,19 +279,9 @@ def resource_type[T: Any](
             raise ValueError(f"Duplicate @port {port_key!r} in @resource_type {validated_key!r}")
         port_keys.append(port_key)
 
-    hp_tuple = (host_ports,) if isinstance(host_ports, type) else tuple(host_ports)
-    hp_keys: list[str] = []
-    for hp_cls in hp_tuple:
-        if not is_host_port(hp_cls):
-            raise TypeError(
-                f"@resource_type {validated_key!r} host_ports= entry {hp_cls!r} "
-                "must be a @host_port"
-            )
-        hp_key = get_host_port_metadata(hp_cls).key
-        if hp_key in hp_keys:
-            raise ValueError(f"Duplicate @host_port {hp_key!r} in @resource_type {validated_key!r}")
-        hp_keys.append(hp_key)
-
+    hp_tuple, hp_keys = _collect_host_port_keys(
+        host_ports, role="resource_type", validated_key=validated_key
+    )
     _validate_config_model(config, role="resource_type", allow_refs=True, allow_slots=False)
 
     def decorator(target: T) -> T:
@@ -281,7 +291,7 @@ def resource_type[T: Any](
         spec = ResourceSpec(
             key=validated_key,
             provides=tuple(port_keys),
-            host_ports=tuple(hp_keys),
+            host_ports=hp_keys,
             title=str(title or getattr(target, "__name__", validated_key)),
             description=description or (getattr(target, "__doc__", None) or "").strip(),
             supports_probe=supports_probe,
@@ -293,6 +303,30 @@ def resource_type[T: Any](
         return target
 
     return decorator
+
+
+def _collect_contract_keys(
+    implements: type[Contract[Any, Any, Any]] | tuple[type[Contract[Any, Any, Any]], ...],
+    *,
+    validated_key: str,
+) -> tuple[tuple[type[Contract[Any, Any, Any]], ...], tuple[str, ...]]:
+    contract_tuple = (implements,) if isinstance(implements, type) else tuple(implements)
+    if not contract_tuple:
+        raise ValueError(f"@operation_type {validated_key!r} must implement at least one @contract")
+    contract_keys: list[str] = []
+    for contract_cls in contract_tuple:
+        if not is_contract(contract_cls):
+            raise TypeError(
+                f"@operation_type {validated_key!r} implements= entry {contract_cls!r} "
+                "must be a @contract"
+            )
+        contract_key = get_contract_metadata(contract_cls).key
+        if contract_key in contract_keys:
+            raise ValueError(
+                f"Duplicate @contract {contract_key!r} in @operation_type {validated_key!r}"
+            )
+        contract_keys.append(contract_key)
+    return contract_tuple, tuple(contract_keys)
 
 
 def operation_type[T: Any](
@@ -315,35 +349,10 @@ def operation_type[T: Any](
     if not isinstance(mediation, Mediation):
         raise TypeError(f"mediation must be Mediation enum, got {mediation!r}")
 
-    contract_tuple = (implements,) if isinstance(implements, type) else tuple(implements)
-    if not contract_tuple:
-        raise ValueError(f"@operation_type {validated_key!r} must implement at least one @contract")
-    contract_keys: list[str] = []
-    for contract_cls in contract_tuple:
-        if not is_contract(contract_cls):
-            raise TypeError(
-                f"@operation_type {validated_key!r} implements= entry {contract_cls!r} "
-                "must be a @contract"
-            )
-        contract_key = get_contract_metadata(contract_cls).key
-        if contract_key in contract_keys:
-            raise ValueError(
-                f"Duplicate @contract {contract_key!r} in @operation_type {validated_key!r}"
-            )
-        contract_keys.append(contract_key)
-
-    host_port_keys: list[str] = []
-    for hp in host_ports:
-        if not is_host_port(hp):
-            raise TypeError(
-                f"@operation_type {validated_key!r} host_ports= entry {hp!r} must be a @host_port"
-            )
-        hp_key = get_host_port_metadata(hp).key
-        if hp_key in host_port_keys:
-            raise ValueError(
-                f"Duplicate @host_port {hp_key!r} in @operation_type {validated_key!r}"
-            )
-        host_port_keys.append(hp_key)
+    contract_tuple, contract_keys = _collect_contract_keys(implements, validated_key=validated_key)
+    _, host_port_keys = _collect_host_port_keys(
+        host_ports, role="operation_type", validated_key=validated_key
+    )
 
     contract_key_set = set(contract_keys)
     validated_rules = tuple(shape_rules)
@@ -353,7 +362,7 @@ def operation_type[T: Any](
         if rule.contract is not None and rule.contract not in contract_key_set:
             raise ValueError(
                 f"ShapeRule[{idx}] selects contract {rule.contract!r}, which is not declared "
-                f"in @operation_type {validated_key!r} implements={contract_keys!r}"
+                f"in @operation_type {validated_key!r} implements={list(contract_keys)!r}"
             )
 
     _validate_config_model(config, role="operation_type", allow_refs=True, allow_slots=False)

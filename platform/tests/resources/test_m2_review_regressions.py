@@ -12,15 +12,17 @@ from pydantic import BaseModel, ConfigDict, Field
 from lumora.catalog import Catalog
 from lumora.resources.adapters.http_pool import DestinationPolicy
 from lumora.resources.builder import ResourceDagBuilder, RootRefRequest
-from lumora.resources.library import ResourceLibraryService
-from lumora.resources.probe import ResourceProbeService
-from lumora.resources.records import (
+from lumora.resources.errors import (
     CyclicResourceError,
     DestinationDeniedError,
-    InMemoryResourceStore,
     ResourceDagError,
     ResourceInUseError,
     ResourcePortMismatchError,
+)
+from lumora.resources.library import ResourceLibraryService
+from lumora.resources.probe import ResourceProbeService
+from lumora.resources.store import (
+    InMemoryResourceStore,
     SavedResource,
 )
 from lumora.sdk import (
@@ -785,7 +787,7 @@ async def test_dns_pinning_openshift_labels_ssh_key_cleanup_and_concurrent_mcp_i
     # 2. OpenShift rejects interior invalid label `a-.b` & validation error never echoes input!
     from pydantic import ValidationError
 
-    from lumora.resources.records import format_validation_error
+    from lumora.resources.errors import format_validation_error
 
     with pytest.raises(ValidationError) as exc_info:
         OpenShiftToolSourceConfig(api_url="https://oc.test", namespace="../leaked-ns")
@@ -884,12 +886,14 @@ async def test_final_signoff_edge_cases_dataclass_tier2_extra_lease_hints_deadli
 
     from pydantic import SecretStr, ValidationError
 
-    from lumora.resources.records import (
-        EphemeralSecretCipher,
+    from lumora.resources.errors import (
         ResourceValidationError,
         ResourceVersionConflictError,
-        assert_no_placeholder_secrets,
         format_validation_error,
+    )
+    from lumora.resources.secrets import (
+        EphemeralSecretCipher,
+        assert_no_placeholder_secrets,
         seal_tier2_config,
     )
 

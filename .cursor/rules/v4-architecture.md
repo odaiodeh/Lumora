@@ -73,4 +73,22 @@ Applies to all Python, TypeScript, UI, Helm, integration, and Markdown changes.
   `lumora.services.{reviews,verification,artifacts}.contracts`.
 - `platform/tests/architecture/test_v4_invariants.py` enforces the lower-triangular
   DSM import graph, the empty (`0`) forbidden-symbol ratchet, doc line budgets,
-  and relative link checks. Never reintroduce any legacy v3 symbol or allowlist.
+  relative link checks, and v4 production anti-slop limits. Never reintroduce any
+  legacy v3 symbol or allowlist.
+
+## Anti-Slop & Review Hygiene
+
+- **Mechanical Budgets (enforced by AST test):** Every v4 production module is
+  `<= 450` lines, every production function/method is `<= 90` lines, with zero
+  `eval()`/`exec()`, zero `# noqa: S` security-lint suppressions, and zero private
+  `_...` plumbing parameters on public functions or methods.
+- **Refactor at the Root:** Fix bugs and review findings by decomposing cohesive
+  responsibilities cleanly—never by bolting ad-hoc flags, nested closures, or
+  duplicate guards onto existing methods.
+- **Cohesive Tests:** Put every regression test as a small, focused test inside
+  its owning feature test module; never create catch-all
+  `test_*_review_regressions.py` mega-files.
+- **Bounded Adversarial Reviews:** Cap adversarial review at **max 2 passes per
+  milestone** (1 audit + at most 1 re-check). Only ADR, security/secret/SSRF,
+  concurrency/replay/teardown, DSM/hexagonal, or core contract breaks are
+  `BLOCKING`; re-checks also flag review-induced bloat.

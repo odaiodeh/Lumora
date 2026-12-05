@@ -5,13 +5,14 @@ import inspect
 import time
 from collections.abc import Mapping
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from uuid import UUID
 
 from pydantic import JsonValue, ValidationError
 
 from lumora.catalog import Catalog, TrustTierViolationError, UnknownDescriptorError
-from lumora.resources.builder import ResourceDagBuilder, invoke_with_declared_host_ports
-from lumora.resources.records import (
+from lumora.resources.builder import ResourceDagBuilder
+from lumora.resources.errors import (
     CyclicResourceError,
     DestinationDeniedError,
     ResourceAccessError,
@@ -19,17 +20,19 @@ from lumora.resources.records import (
     ResourceNotFoundError,
     ResourcePortMismatchError,
     ResourceProbeUnsupportedError,
-    ResourceStore,
     ResourceValidationError,
-    SavedResource,
+    format_validation_error,
+)
+from lumora.resources.lifecycle import invoke_with_declared_host_ports
+from lumora.resources.secrets import (
     SecretCipher,
     collect_secret_strings,
-    format_validation_error,
     model_to_wire_dict,
     redact_json,
     redact_text,
     rehydrate_config,
 )
+from lumora.resources.store import ResourceStore, SavedResource
 from lumora.sdk import ProbeResult, ProbeStatus
 
 _PASSTHROUGH_ERRORS = (
@@ -44,6 +47,33 @@ _PASSTHROUGH_ERRORS = (
     TrustTierViolationError,
     UnknownDescriptorError,
 )
+
+
+@dataclass(frozen=True)
+class _ProbeBudget:
+    start: float
+    deadline: float
+    budget_seconds: float
+
+    @classmethod
+    def create(cls, timeout_seconds: float) -> _ProbeBudget:
+        if timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive")
+        now = time.monotonic()
+        return cls(start=now, deadline=now + timeout_seconds, budget_seconds=timeout_seconds)
+
+    def remaining(self) -> float:
+        return self.deadline - time.monotonic()
+
+    def elapsed_ms(self) -> int:
+        return max(0, int((time.monotonic() - self.start) * 1000))
+
+    def timeout_result(self) -> ProbeResult:
+        return ProbeResult(
+            status=ProbeStatus.FAILED,
+            message=f"Probe timed out after {self.budget_seconds:.1f}s",
+            latency_ms=self.elapsed_ms(),
+        )
 
 
 class ResourceProbeService:
@@ -69,23 +99,16 @@ class ResourceProbeService:
         host_ports: Mapping[str, object] | None = None,
         timeout_seconds: float = 10.0,
     ) -> ProbeResult:
-        if timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive")
-        start = time.monotonic()
-        deadline = start + timeout_seconds
+        budget = _ProbeBudget.create(timeout_seconds)
         try:
             async with asyncio.timeout(timeout_seconds):
-                if isinstance(self._store, Mapping):
-                    rec = self._store.get(resource_id)
-                else:
-                    rec = await self._store.get(resource_id)
+                rec = (
+                    self._store.get(resource_id)
+                    if isinstance(self._store, Mapping)
+                    else await self._store.get(resource_id)
+                )
         except TimeoutError:
-            elapsed_ms = max(0, int((time.monotonic() - start) * 1000))
-            return ProbeResult(
-                status=ProbeStatus.FAILED,
-                message=f"Probe timed out after {timeout_seconds:.1f}s",
-                latency_ms=elapsed_ms,
-            )
+            return budget.timeout_result()
 
         if rec is None:
             raise ResourceNotFoundError(f"Resource {resource_id} not found")
@@ -104,25 +127,15 @@ class ResourceProbeService:
                 rec.config, rec.sealed_secrets, self._cipher
             )
 
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            elapsed_ms = max(0, int((time.monotonic() - start) * 1000))
-            return ProbeResult(
-                status=ProbeStatus.FAILED,
-                message=f"Probe timed out after {timeout_seconds:.1f}s",
-                latency_ms=elapsed_ms,
-            )
-
-        return await self.probe_config(
+        if budget.remaining() <= 0:
+            return budget.timeout_result()
+        return await self._run_probe(
             rec.type_key,
             raw_config,
             owner_id=owner_id,
             host_ports=host_ports,
-            timeout_seconds=remaining,
-            _extra_secrets=extra_secrets,
-            _start_monotonic=start,
-            _deadline_monotonic=deadline,
-            _budget_label=timeout_seconds,
+            budget=budget,
+            extra_secrets=extra_secrets,
         )
 
     async def probe_config(
@@ -133,21 +146,27 @@ class ResourceProbeService:
         owner_id: str | None = None,
         host_ports: Mapping[str, object] | None = None,
         timeout_seconds: float = 10.0,
-        _extra_secrets: tuple[str, ...] = (),
-        _start_monotonic: float | None = None,
-        _deadline_monotonic: float | None = None,
-        _budget_label: float | None = None,
     ) -> ProbeResult:
-        if timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive")
-        start = _start_monotonic if _start_monotonic is not None else time.monotonic()
-        deadline = (
-            _deadline_monotonic if _deadline_monotonic is not None else start + timeout_seconds
+        return await self._run_probe(
+            type_key,
+            config,
+            owner_id=owner_id,
+            host_ports=host_ports,
+            budget=_ProbeBudget.create(timeout_seconds),
+            extra_secrets=(),
         )
-        budget_seconds = _budget_label if _budget_label is not None else timeout_seconds
 
+    async def _run_probe(
+        self,
+        type_key: str,
+        config: Mapping[str, JsonValue],
+        *,
+        owner_id: str | None,
+        host_ports: Mapping[str, object] | None,
+        budget: _ProbeBudget,
+        extra_secrets: tuple[str, ...],
+    ) -> ProbeResult:
         desc = self._catalog.resource(type_key)
-        # Fails closed with TrustTierViolationError for Tier-2 UNTRUSTED_SANDBOX plugins.
         impl = self._catalog.runtime_resource(type_key)
         probe_fn = getattr(impl, "probe", None)
         if not desc.supports_probe or not callable(probe_fn):
@@ -161,19 +180,12 @@ class ResourceProbeService:
         except ValidationError as exc:
             raise ResourceValidationError(format_validation_error(type_key, exc)) from None
 
-        # Canonical wire dict extracts aliased Ref[P] fields without retaining any secret.
         wire_config = model_to_wire_dict(cfg)
-        all_secrets: set[str] = set(collect_secret_strings(cfg))
-        all_secrets.update(_extra_secrets)
-
-        remaining = deadline - time.monotonic()
+        all_secrets = set(collect_secret_strings(cfg)) | set(extra_secrets)
+        remaining = budget.remaining()
         if remaining <= 0:
-            elapsed_ms = max(0, int((time.monotonic() - start) * 1000))
-            return ProbeResult(
-                status=ProbeStatus.FAILED,
-                message=f"Probe timed out after {budget_seconds:.1f}s",
-                latency_ms=elapsed_ms,
-            )
+            return budget.timeout_result()
+
         try:
             # AsyncExitStack sits OUTSIDE asyncio.timeout so LIFO teardown always finishes cleanly.
             async with AsyncExitStack() as stack:
@@ -199,26 +211,18 @@ class ResourceProbeService:
                     if inspect.isawaitable(raw):
                         raw = await raw
         except TimeoutError:
-            elapsed_ms = max(0, int((time.monotonic() - start) * 1000))
-            return ProbeResult(
-                status=ProbeStatus.FAILED,
-                message=f"Probe timed out after {budget_seconds:.1f}s",
-                latency_ms=elapsed_ms,
-            )
+            return budget.timeout_result()
         except asyncio.CancelledError:
             raise
         except _PASSTHROUGH_ERRORS:
             raise
         except Exception as exc:
-            # Never forward arbitrary raw upstream exception strings (may contain partial secrets).
-            elapsed_ms = max(0, int((time.monotonic() - start) * 1000))
             return ProbeResult(
                 status=ProbeStatus.FAILED,
                 message=f"Probe failed ({type(exc).__name__})",
-                latency_ms=elapsed_ms,
+                latency_ms=budget.elapsed_ms(),
             )
 
-        elapsed_ms = max(0, int((time.monotonic() - start) * 1000))
         if not isinstance(raw, ProbeResult):
             raise ResourceValidationError(
                 f"Resource {type_key!r} probe returned {type(raw).__name__}, expected ProbeResult"
@@ -228,6 +232,6 @@ class ResourceProbeService:
         return ProbeResult(
             status=raw.status,
             message=redact_text(raw.message, all_secrets),
-            latency_ms=raw.latency_ms if raw.latency_ms is not None else elapsed_ms,
+            latency_ms=raw.latency_ms if raw.latency_ms is not None else budget.elapsed_ms(),
             details=sanitized_details,
         )

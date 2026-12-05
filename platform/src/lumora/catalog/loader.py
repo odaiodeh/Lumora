@@ -66,6 +66,93 @@ class Tier1RuntimeBindings:
 class CatalogLoader:
     """Loads Tier-1 Python plugins and Tier-2 signed manifests without executing Tier-2 code."""
 
+    def _load_tier1_resources(
+        self, plugin: Plugin, bindings: Tier1RuntimeBindings
+    ) -> tuple[ResourceDescriptor, ...]:
+        descs: list[ResourceDescriptor] = []
+        for res in plugin.resources:
+            spec = get_resource_spec(res)
+            cfg_model = get_config_model(res)
+            schema, ref_fields, slot_fields = introspect_config_model(cfg_model)
+            if slot_fields:
+                raise CatalogError(f"Resource {spec.key!r} cannot declare Slot fields (K-02)")
+            descs.append(
+                ResourceDescriptor(
+                    key=spec.key,
+                    provides=spec.provides,
+                    config_schema=schema,
+                    ref_fields=ref_fields,
+                    host_ports=spec.host_ports,
+                    supports_probe=spec.supports_probe,
+                    title=spec.title,
+                    description=spec.description,
+                    plugin_key=plugin.key,
+                    trust_tier=plugin.trust_tier,
+                )
+            )
+            bindings.resources[spec.key] = res
+            bindings.config_models[("resource", spec.key)] = cfg_model
+        return tuple(descs)
+
+    def _load_tier1_operations(
+        self, plugin: Plugin, bindings: Tier1RuntimeBindings
+    ) -> tuple[OperationDescriptor, ...]:
+        descs: list[OperationDescriptor] = []
+        for op in plugin.operations:
+            spec = get_operation_spec(op)
+            cfg_model = get_config_model(op)
+            schema, ref_fields, slot_fields = introspect_config_model(cfg_model)
+            if slot_fields:
+                raise CatalogError(f"Operation {spec.key!r} cannot declare Slot fields (K-02)")
+            descs.append(
+                OperationDescriptor(
+                    key=spec.key,
+                    implements=spec.implements,
+                    config_schema=schema,
+                    ref_fields=ref_fields,
+                    effects=spec.effects,
+                    mediation=spec.mediation,
+                    host_ports=spec.host_ports,
+                    shape_rules=spec.shape_rules,
+                    supports_reconcile=get_reconcile_handler(op) is not None,
+                    tags=spec.tags,
+                    title=spec.title,
+                    description=spec.description,
+                    plugin_key=plugin.key,
+                    trust_tier=plugin.trust_tier,
+                )
+            )
+            bindings.operations[spec.key] = op
+            bindings.config_models[("operation", spec.key)] = cfg_model
+        return tuple(descs)
+
+    def _load_tier1_coordinators(
+        self, plugin: Plugin, bindings: Tier1RuntimeBindings
+    ) -> tuple[CoordinatorDescriptor, ...]:
+        descs: list[CoordinatorDescriptor] = []
+        for coord in plugin.coordinators:
+            spec = get_coordinator_spec(coord)
+            cfg_model = get_config_model(coord)
+            schema, ref_fields, slot_fields = introspect_config_model(cfg_model)
+            if ref_fields:
+                raise CatalogError(f"Coordinator {spec.key!r} cannot declare Ref fields (K-02)")
+            descs.append(
+                CoordinatorDescriptor(
+                    key=spec.key,
+                    implements=spec.implements,
+                    config_schema=schema,
+                    slot_fields=slot_fields,
+                    tags=spec.tags,
+                    title=spec.title,
+                    description=spec.description,
+                    plugin_key=plugin.key,
+                    trust_tier=plugin.trust_tier,
+                )
+            )
+            bindings.coordinators[spec.key] = coord
+            bindings.config_models[("coordinator", spec.key)] = cfg_model
+        return tuple(descs)
+
     def load_tier1_plugin(
         self,
         plugin: Plugin,
@@ -77,126 +164,46 @@ class CatalogLoader:
                 f"Plugin {plugin.key!r} has trust_tier={plugin.trust_tier.value!r}; "
                 "only TRUSTED_CODE plugins may load Python objects"
             )
-
         bindings = Tier1RuntimeBindings()
-        port_descs: list[PortDescriptor] = []
+        ports = []
         for port_cls in plugin.ports:
-            port_meta = get_port_metadata(port_cls)
-            port_descs.append(
-                PortDescriptor(
-                    metadata=port_meta, plugin_key=plugin.key, trust_tier=plugin.trust_tier
-                )
+            meta = get_port_metadata(port_cls)
+            ports.append(
+                PortDescriptor(metadata=meta, plugin_key=plugin.key, trust_tier=plugin.trust_tier)
             )
-            bindings.ports[port_meta.key] = port_cls
+            bindings.ports[meta.key] = port_cls
 
-        host_port_descs: list[HostPortDescriptor] = []
+        host_ports = []
         for hp_cls in plugin.host_ports:
-            hp_meta = get_host_port_metadata(hp_cls)
-            host_port_descs.append(
+            meta = get_host_port_metadata(hp_cls)
+            host_ports.append(
                 HostPortDescriptor(
-                    metadata=hp_meta, plugin_key=plugin.key, trust_tier=plugin.trust_tier
+                    metadata=meta, plugin_key=plugin.key, trust_tier=plugin.trust_tier
                 )
             )
-            bindings.host_ports[hp_meta.key] = hp_cls
+            bindings.host_ports[meta.key] = hp_cls
 
-        contract_descs: list[ContractDescriptor] = []
+        contracts = []
         for contract_cls in plugin.contracts:
-            contract_meta = get_contract_metadata(contract_cls)
-            contract_descs.append(
+            meta = get_contract_metadata(contract_cls)
+            contracts.append(
                 ContractDescriptor(
-                    metadata=contract_meta, plugin_key=plugin.key, trust_tier=plugin.trust_tier
+                    metadata=meta, plugin_key=plugin.key, trust_tier=plugin.trust_tier
                 )
             )
-            bindings.contracts[contract_meta.key] = contract_cls
-
-        resource_descs: list[ResourceDescriptor] = []
-        for res in plugin.resources:
-            res_spec = get_resource_spec(res)
-            cfg_model = get_config_model(res)
-            schema, ref_fields, slot_fields = introspect_config_model(cfg_model)
-            if slot_fields:
-                raise CatalogError(f"Resource {res_spec.key!r} cannot declare Slot fields (K-02)")
-            resource_descs.append(
-                ResourceDescriptor(
-                    key=res_spec.key,
-                    provides=res_spec.provides,
-                    config_schema=schema,
-                    ref_fields=ref_fields,
-                    host_ports=res_spec.host_ports,
-                    supports_probe=res_spec.supports_probe,
-                    title=res_spec.title,
-                    description=res_spec.description,
-                    plugin_key=plugin.key,
-                    trust_tier=plugin.trust_tier,
-                )
-            )
-            bindings.resources[res_spec.key] = res
-            bindings.config_models[("resource", res_spec.key)] = cfg_model
-
-        operation_descs: list[OperationDescriptor] = []
-        for op in plugin.operations:
-            op_spec = get_operation_spec(op)
-            cfg_model = get_config_model(op)
-            schema, ref_fields, slot_fields = introspect_config_model(cfg_model)
-            if slot_fields:
-                raise CatalogError(f"Operation {op_spec.key!r} cannot declare Slot fields (K-02)")
-            operation_descs.append(
-                OperationDescriptor(
-                    key=op_spec.key,
-                    implements=op_spec.implements,
-                    config_schema=schema,
-                    ref_fields=ref_fields,
-                    effects=op_spec.effects,
-                    mediation=op_spec.mediation,
-                    host_ports=op_spec.host_ports,
-                    shape_rules=op_spec.shape_rules,
-                    supports_reconcile=get_reconcile_handler(op) is not None,
-                    tags=op_spec.tags,
-                    title=op_spec.title,
-                    description=op_spec.description,
-                    plugin_key=plugin.key,
-                    trust_tier=plugin.trust_tier,
-                )
-            )
-            bindings.operations[op_spec.key] = op
-            bindings.config_models[("operation", op_spec.key)] = cfg_model
-
-        coordinator_descs: list[CoordinatorDescriptor] = []
-        for coord in plugin.coordinators:
-            coord_spec = get_coordinator_spec(coord)
-            cfg_model = get_config_model(coord)
-            schema, ref_fields, slot_fields = introspect_config_model(cfg_model)
-            if ref_fields:
-                raise CatalogError(
-                    f"Coordinator {coord_spec.key!r} cannot declare Ref fields (K-02)"
-                )
-            coordinator_descs.append(
-                CoordinatorDescriptor(
-                    key=coord_spec.key,
-                    implements=coord_spec.implements,
-                    config_schema=schema,
-                    slot_fields=slot_fields,
-                    tags=coord_spec.tags,
-                    title=coord_spec.title,
-                    description=coord_spec.description,
-                    plugin_key=plugin.key,
-                    trust_tier=plugin.trust_tier,
-                )
-            )
-            bindings.coordinators[coord_spec.key] = coord
-            bindings.config_models[("coordinator", coord_spec.key)] = cfg_model
+            bindings.contracts[meta.key] = contract_cls
 
         record = InstalledPluginRecord(
             key=plugin.key,
             version=plugin.version,
             trust_tier=plugin.trust_tier,
-            ports=tuple(port_descs),
-            host_ports=tuple(host_port_descs),
-            contracts=tuple(contract_descs),
+            ports=tuple(ports),
+            host_ports=tuple(host_ports),
+            contracts=tuple(contracts),
             adapters=plugin.adapters,
-            resources=tuple(resource_descs),
-            operations=tuple(operation_descs),
-            coordinators=tuple(coordinator_descs),
+            resources=self._load_tier1_resources(plugin, bindings),
+            operations=self._load_tier1_operations(plugin, bindings),
+            coordinators=self._load_tier1_coordinators(plugin, bindings),
             policy_presets=plugin.policy_presets,
         )
         return record, bindings
@@ -215,37 +222,21 @@ class CatalogLoader:
             )
         return self.load_tier1_plugin(plugin)
 
-    def load_tier2_manifest(
-        self,
-        raw_json: bytes | str,
-        *,
-        verifier: ManifestVerifier,
-    ) -> InstalledPluginRecord:
-        """Parse and verify a signed Tier-2 manifest with ZERO Python import/execution (S-02)."""
-        manifest = PluginManifest.model_validate_json(raw_json)
-        if manifest.trust_tier is not TrustTier.UNTRUSTED_SANDBOX:
-            raise TrustTierViolationError(
-                f"Tier-2 manifest loader only accepts TrustTier.UNTRUSTED_SANDBOX, "
-                f"got {manifest.trust_tier.value!r} for {manifest.key!r}"
-            )
-        if not manifest.signature or not manifest.signature.strip():
-            raise TrustTierViolationError(
-                f"Tier-2 plugin manifest {manifest.key!r} is missing a signature (S-02)"
-            )
-        payload_bytes = canonical_manifest_bytes(manifest)
-        if not verifier.verify(payload_bytes, manifest.signature):
-            raise TrustTierViolationError(
-                f"Tier-2 plugin manifest {manifest.key!r} failed signature verification (S-02)"
-            )
-
-        resource_descs: list[ResourceDescriptor] = []
+    def _load_tier2_roles(
+        self, manifest: PluginManifest
+    ) -> tuple[
+        tuple[ResourceDescriptor, ...],
+        tuple[OperationDescriptor, ...],
+        tuple[CoordinatorDescriptor, ...],
+    ]:
+        resources: list[ResourceDescriptor] = []
         for res in manifest.resources:
             ref_fields, slot_fields = introspect_config_schema(res.config_schema)
             if slot_fields:
                 raise CatalogError(
                     f"Tier-2 resource {res.key!r} schema cannot declare x-lumora-slot (K-02)"
                 )
-            resource_descs.append(
+            resources.append(
                 ResourceDescriptor(
                     key=res.key,
                     provides=res.provides,
@@ -259,15 +250,14 @@ class CatalogLoader:
                     trust_tier=manifest.trust_tier,
                 )
             )
-
-        operation_descs: list[OperationDescriptor] = []
+        operations: list[OperationDescriptor] = []
         for op in manifest.operations:
             ref_fields, slot_fields = introspect_config_schema(op.config_schema)
             if slot_fields:
                 raise CatalogError(
                     f"Tier-2 operation {op.key!r} schema cannot declare x-lumora-slot (K-02)"
                 )
-            operation_descs.append(
+            operations.append(
                 OperationDescriptor(
                     key=op.key,
                     implements=op.implements,
@@ -285,15 +275,14 @@ class CatalogLoader:
                     trust_tier=manifest.trust_tier,
                 )
             )
-
-        coordinator_descs: list[CoordinatorDescriptor] = []
+        coordinators: list[CoordinatorDescriptor] = []
         for coord in manifest.coordinators:
             ref_fields, slot_fields = introspect_config_schema(coord.config_schema)
             if ref_fields:
                 raise CatalogError(
                     f"Tier-2 coordinator {coord.key!r} schema cannot declare x-lumora-ref (K-02)"
                 )
-            coordinator_descs.append(
+            coordinators.append(
                 CoordinatorDescriptor(
                     key=coord.key,
                     implements=coord.implements,
@@ -306,7 +295,30 @@ class CatalogLoader:
                     trust_tier=manifest.trust_tier,
                 )
             )
+        return tuple(resources), tuple(operations), tuple(coordinators)
 
+    def load_tier2_manifest(
+        self,
+        raw_json: bytes | str,
+        *,
+        verifier: ManifestVerifier,
+    ) -> InstalledPluginRecord:
+        """Parse and verify a signed Tier-2 manifest with ZERO Python import/execution (S-02)."""
+        manifest = PluginManifest.model_validate_json(raw_json)
+        if manifest.trust_tier is not TrustTier.UNTRUSTED_SANDBOX:
+            raise TrustTierViolationError(
+                f"Tier-2 manifest loader only accepts TrustTier.UNTRUSTED_SANDBOX, "
+                f"got {manifest.trust_tier.value!r} for {manifest.key!r}"
+            )
+        if not manifest.signature or not manifest.signature.strip():
+            raise TrustTierViolationError(
+                f"Tier-2 plugin manifest {manifest.key!r} is missing a signature (S-02)"
+            )
+        if not verifier.verify(canonical_manifest_bytes(manifest), manifest.signature):
+            raise TrustTierViolationError(
+                f"Tier-2 plugin manifest {manifest.key!r} failed signature verification (S-02)"
+            )
+        resources, operations, coordinators = self._load_tier2_roles(manifest)
         return InstalledPluginRecord(
             key=manifest.key,
             version=manifest.version,
@@ -330,8 +342,8 @@ class CatalogLoader:
                 for meta in manifest.contracts
             ),
             adapters=manifest.adapters,
-            resources=tuple(resource_descs),
-            operations=tuple(operation_descs),
-            coordinators=tuple(coordinator_descs),
+            resources=resources,
+            operations=operations,
+            coordinators=coordinators,
             policy_presets=manifest.policy_presets,
         )

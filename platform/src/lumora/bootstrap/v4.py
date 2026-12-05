@@ -17,7 +17,10 @@ from lumora.resources.adapters.secret_cipher import FernetSecretCipher
 from lumora.resources.adapters.ssh_transport import SubprocessSshTransport
 from lumora.resources.library import ResourceLibraryService
 from lumora.resources.probe import ResourceProbeService
-from lumora.resources.records import InMemoryResourceStore, ResourceStore
+from lumora.resources.store import (
+    InMemoryResourceStore,
+    ResourceStore,
+)
 from lumora.sdk import HttpClientPool, Plugin, SshTransport, get_host_port_metadata
 
 

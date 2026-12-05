@@ -14,7 +14,8 @@ from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import DuplicateKeyError
 
-from lumora.resources.records import ResourceVersionConflictError, SavedResource
+from lumora.resources.errors import ResourceVersionConflictError
+from lumora.resources.store import SavedResource
 
 _ACTIVE_LEASES: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar(
     "lumora_mongo_resource_leases",
