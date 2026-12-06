@@ -53,15 +53,17 @@ from lumora.sdk import (
     PolicyPreset,
     SlotRequires,
     SshTransport,
+    SubprocessRunner,
     ToolSource,
     TrustTier,
+    WorkspaceFiles,
 )
 
 CORE_SDK_PLUGIN = Plugin(
     key="lumora.sdk",
     version="1.0.0",
     ports=(ToolSource, HttpAuth, BearerAuth, ChatModel, DocumentRetriever),
-    host_ports=(HttpClientPool, SshTransport),
+    host_ports=(HttpClientPool, SshTransport, SubprocessRunner, WorkspaceFiles),
 )
 
 
@@ -293,8 +295,7 @@ class Catalog:
                 res.model_copy(deep=True)
                 for res in self._resources.values()
                 if any(
-                    _port_satisfies(self._ports, provided, port_key)
-                    for provided in res.provides
+                    _port_satisfies(self._ports, provided, port_key) for provided in res.provides
                 )
             )
 
@@ -376,6 +377,16 @@ class Catalog:
                 self._runtime_host_ports,
                 key,
                 label="Host port",
+                key=key,
+            )
+
+    def runtime_contract(self, key: str) -> type:
+        with self._lock:
+            return self._require_tier1(
+                self.contract(key).trust_tier,
+                self._runtime_contracts,
+                key,
+                label="Contract",
                 key=key,
             )
 

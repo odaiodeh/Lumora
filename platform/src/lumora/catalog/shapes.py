@@ -5,12 +5,36 @@ from collections.abc import Callable, Mapping
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 from pydantic import JsonValue
+from referencing import Registry, Resource
+from referencing.exceptions import Unresolvable
+from referencing.jsonschema import DRAFT202012
 
 from lumora.catalog.descriptors import ContractDescriptor, OperationDescriptor
 from lumora.catalog.errors import ShapeRuleError
 from lumora.sdk import ConditionOp, ConfigCondition, EffectiveShape
 
 _MISSING = object()
+_MAP_SCHEMA_KEYWORDS = (
+    "properties",
+    "$defs",
+    "definitions",
+    "dependentSchemas",
+    "patternProperties",
+)
+_LIST_SCHEMA_KEYWORDS = ("allOf", "anyOf", "oneOf", "prefixItems")
+_SINGLE_SCHEMA_KEYWORDS = (
+    "items",
+    "additionalProperties",
+    "not",
+    "if",
+    "then",
+    "else",
+    "contains",
+    "propertyNames",
+    "unevaluatedProperties",
+    "unevaluatedItems",
+    "contentSchema",
+)
 
 
 def _lookup_path(data: Mapping[str, JsonValue], path: str) -> object:
@@ -20,6 +44,23 @@ def _lookup_path(data: Mapping[str, JsonValue], path: str) -> object:
             return _MISSING
         current = current[segment]
     return current
+
+
+def _apply_schema_defaults(
+    config: Mapping[str, JsonValue],
+    config_schema: Mapping[str, JsonValue],
+) -> dict[str, JsonValue]:
+    merged: dict[str, JsonValue] = dict(config)
+    props = config_schema.get("properties")
+    if isinstance(props, Mapping):
+        for prop_name, prop_schema in props.items():
+            if (
+                prop_name not in merged
+                and isinstance(prop_schema, Mapping)
+                and "default" in prop_schema
+            ):
+                merged[str(prop_name)] = prop_schema["default"]
+    return merged
 
 
 def _matches_condition(data: Mapping[str, JsonValue], cond: ConfigCondition) -> bool:
@@ -41,6 +82,52 @@ def _matches_condition(data: Mapping[str, JsonValue], cond: ConfigCondition) -> 
     raise ShapeRuleError(f"Unsupported ConditionOp {cond.op!r}")
 
 
+def validate_self_contained_schema(
+    schema_dict: dict[str, JsonValue],
+    *,
+    error_label: str,
+    error_cls: type[Exception],
+) -> None:
+    """Validate Draft 2020-12 JSON Schema with zero external $ref and verified local refs."""
+    try:
+        Draft202012Validator.check_schema(schema_dict)
+        resource: Resource[JsonValue] = Resource.from_contents(
+            schema_dict, default_specification=DRAFT202012
+        )
+        resolver = Registry[JsonValue]().with_resource("", resource).resolver()
+        stack: list[object] = [schema_dict]
+        seen: set[int] = set()
+        while stack:
+            current = stack.pop()
+            if not isinstance(current, Mapping) or id(current) in seen:
+                continue
+            seen.add(id(current))
+            for ref_key in ("$ref", "$dynamicRef"):
+                if ref_key in current:
+                    ref_val = current[ref_key]
+                    if not isinstance(ref_val, str) or not ref_val.startswith("#"):
+                        raise error_cls(f"{error_label} cannot contain external {ref_key} targets")
+                    target = resolver.lookup(ref_val).contents
+                    if not isinstance(target, (Mapping, bool)):
+                        raise error_cls(f"{error_label} {ref_key} {ref_val!r} is not a schema")
+                    stack.append(target)
+            for key in _MAP_SCHEMA_KEYWORDS:
+                child = current.get(key)
+                if isinstance(child, Mapping):
+                    stack.extend(child.values())
+            for key in _LIST_SCHEMA_KEYWORDS:
+                child = current.get(key)
+                if isinstance(child, list):
+                    stack.extend(child)
+            for key in _SINGLE_SCHEMA_KEYWORDS:
+                if key in current:
+                    stack.append(current[key])
+    except error_cls:
+        raise
+    except (SchemaError, Unresolvable, RecursionError) as exc:
+        raise error_cls(f"{error_label} contains invalid JSON Schema: {exc}") from None
+
+
 def _validate_dynamic_schema(
     raw: object,
     *,
@@ -53,13 +140,11 @@ def _validate_dynamic_schema(
             f"must be a JSON Schema object, got {type(raw).__name__}"
         )
     schema_dict: dict[str, JsonValue] = dict(raw)
-    try:
-        Draft202012Validator.check_schema(schema_dict)
-    except SchemaError as exc:
-        raise ShapeRuleError(
-            f"Operation {operation_key!r} ShapeRule field {field_path!r} "
-            f"contains invalid JSON Schema: {exc.message}"
-        ) from exc
+    validate_self_contained_schema(
+        schema_dict,
+        error_label=f"Operation {operation_key!r} ShapeRule field {field_path!r}",
+        error_cls=ShapeRuleError,
+    )
     return schema_dict
 
 
@@ -73,6 +158,7 @@ class ShapeRuleEngine:
         *,
         contract_lookup: Callable[[str], ContractDescriptor],
     ) -> EffectiveShape:
+        effective_config = _apply_schema_defaults(config, operation.config_schema)
         effective_contract_key = operation.implements[0]
         host_ports: list[str] = list(operation.host_ports)
         required_slots: dict[str, str] = {}
@@ -82,7 +168,7 @@ class ShapeRuleEngine:
 
         declared_contracts = set(operation.implements)
         for idx, rule in enumerate(operation.shape_rules):
-            if not all(_matches_condition(config, cond) for cond in rule.when):
+            if not all(_matches_condition(effective_config, cond) for cond in rule.when):
                 continue
             matched_indices.append(idx)
             if rule.contract is not None:
@@ -98,7 +184,7 @@ class ShapeRuleEngine:
             for slot_name, slot_contract in rule.require_slots.items():
                 required_slots[slot_name] = slot_contract
             if rule.input_schema_field is not None:
-                raw_in = _lookup_path(config, rule.input_schema_field)
+                raw_in = _lookup_path(effective_config, rule.input_schema_field)
                 if raw_in is not _MISSING and raw_in is not None:
                     input_override = _validate_dynamic_schema(
                         raw_in,
@@ -106,7 +192,7 @@ class ShapeRuleEngine:
                         operation_key=operation.key,
                     )
             if rule.output_schema_field is not None:
-                raw_out = _lookup_path(config, rule.output_schema_field)
+                raw_out = _lookup_path(effective_config, rule.output_schema_field)
                 if raw_out is not _MISSING and raw_out is not None:
                     output_override = _validate_dynamic_schema(
                         raw_out,

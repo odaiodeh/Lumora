@@ -76,14 +76,10 @@ def _validate_interfaces(
             )
 
 
-def _validate_roles(
-    *,
+def _validate_resources(
+    resources: Mapping[str, ResourceDescriptor],
     ports: Mapping[str, PortDescriptor],
     host_ports: Mapping[str, HostPortDescriptor],
-    contracts: Mapping[str, ContractDescriptor],
-    resources: Mapping[str, ResourceDescriptor],
-    operations: Mapping[str, OperationDescriptor],
-    coordinators: Mapping[str, CoordinatorDescriptor],
 ) -> None:
     for res in resources.values():
         for port_key in res.provides:
@@ -103,6 +99,13 @@ def _validate_roles(
                     f"port {ref_field.port_key!r}"
                 )
 
+
+def _validate_operations(
+    operations: Mapping[str, OperationDescriptor],
+    ports: Mapping[str, PortDescriptor],
+    host_ports: Mapping[str, HostPortDescriptor],
+    contracts: Mapping[str, ContractDescriptor],
+) -> None:
     for op in operations.values():
         for contract_key in op.implements:
             if contract_key not in contracts:
@@ -133,6 +136,11 @@ def _validate_roles(
                     f"port {ref_field.port_key!r}"
                 )
 
+
+def _validate_coordinators(
+    coordinators: Mapping[str, CoordinatorDescriptor],
+    contracts: Mapping[str, ContractDescriptor],
+) -> None:
     for coord in coordinators.values():
         if coord.implements not in contracts:
             raise UnknownDescriptorError(
@@ -158,11 +166,6 @@ def validate_catalog_graph(
 ) -> None:
     """Verify every cross-reference and @port/@contract acyclicity across the catalog."""
     _validate_interfaces(ports, contracts, adapters)
-    _validate_roles(
-        ports=ports,
-        host_ports=host_ports,
-        contracts=contracts,
-        resources=resources,
-        operations=operations,
-        coordinators=coordinators,
-    )
+    _validate_resources(resources, ports, host_ports)
+    _validate_operations(operations, ports, host_ports, contracts)
+    _validate_coordinators(coordinators, contracts)

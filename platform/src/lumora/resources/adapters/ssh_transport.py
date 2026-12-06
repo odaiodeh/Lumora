@@ -1,6 +1,7 @@
 """DNS-pinned, destination-confined, sandbox-scoped SshTransport adapter (K-03, S-01)."""
 
 import asyncio
+import contextlib
 import os
 import shlex
 import tempfile
@@ -41,10 +42,8 @@ async def _default_exec_runner(cmd: tuple[str, ...], timeout_seconds: float) -> 
     except BaseException:
         if proc.returncode is None:
             proc.kill()
-            try:
+            with contextlib.suppress(BaseException):
                 await proc.wait()
-            except BaseException:
-                pass
         raise
     return SshCommandResult(
         exit_code=int(proc.returncode or 0),
@@ -99,10 +98,8 @@ class SubprocessSshTransport:
         finally:
             if writer is not None:
                 writer.close()
-                try:
+                with contextlib.suppress(Exception):
                     await writer.wait_closed()
-                except Exception:
-                    pass
 
     async def execute(
         self,

@@ -10,13 +10,16 @@ from pymongo.asynchronous.database import AsyncDatabase
 
 from lumora.api.authentication import SessionAuthenticator
 from lumora.api.dependencies import Authenticator, HttpServices
-from lumora.bootstrap.administration import build_administration_services
 from lumora.bootstrap.settings.platform_settings import (
     AuthenticationKind,
     PlatformSettings,
     StorageKind,
 )
 from lumora.bootstrap.v4 import compose_v4_resources
+from lumora.programs.adapters.mongo_store import MongoProgramStore
+from lumora.programs.occurrences import OccurrenceRegistry
+from lumora.programs.revisions.publisher import ProgramPublishService
+from lumora.programs.store import InMemoryProgramStore, ProgramStore
 from lumora.resources.adapters.http_pool import DestinationPolicy
 from lumora.services.artifacts.adapters.filesystem import FileArtifactRepository
 from lumora.services.artifacts.service import ArtifactService
@@ -62,6 +65,18 @@ async def compose_platform(settings: PlatformSettings) -> AsyncIterator[HttpServ
             )
         )
 
+        program_store: ProgramStore
+        if database is not None:
+            mongo_programs = MongoProgramStore(database)
+            await mongo_programs.initialize()
+            program_store = mongo_programs
+        else:
+            program_store = InMemoryProgramStore()
+        program_publisher = ProgramPublishService(
+            v4_resources.catalog, program_store, v4_resources.store
+        )
+        occurrence_registry = OccurrenceRegistry()
+
         artifacts: ArtifactService | None = None
         if settings.artifact_directory is not None:
             artifacts = ArtifactService(
@@ -69,17 +84,14 @@ async def compose_platform(settings: PlatformSettings) -> AsyncIterator[HttpServ
                 max_bytes=settings.artifact_max_bytes,
             )
 
-        configuration = None
-        if mongo_client is not None:
-            admin = await build_administration_services(mongo_client, settings)
-            configuration = admin.configuration
-
         yield HttpServices(
             authenticate=_authenticator(settings),
             catalog=v4_resources.catalog,
             resources=v4_resources.library,
             resource_probe=v4_resources.probe,
+            programs=program_store,
+            program_publisher=program_publisher,
+            occurrence_lookup=occurrence_registry.lookup,
             host_ports=v4_resources.host_ports,
             artifacts=artifacts,
-            configuration=configuration,
         )

@@ -17,9 +17,9 @@ from pymongo.errors import DuplicateKeyError
 from lumora.resources.errors import ResourceVersionConflictError
 from lumora.resources.store import SavedResource
 
-_ACTIVE_LEASES: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar(
+_ACTIVE_LEASES: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
     "lumora_mongo_resource_leases",
-    default={},
+    default=None,
 )
 
 
@@ -94,7 +94,7 @@ class MongoResourceStore:
                     return
 
     async def _assert_active_lease(self, owner_id: str) -> None:
-        leases = _ACTIVE_LEASES.get()
+        leases = _ACTIVE_LEASES.get() or {}
         token = leases.get(owner_id)
         if token is None:
             return
@@ -117,7 +117,7 @@ class MongoResourceStore:
         token = await self._acquire_owner_lease(owner_id)
         stop = asyncio.Event()
         renew_task = asyncio.create_task(self._renew_lease_loop(owner_id, token, stop))
-        current = dict(_ACTIVE_LEASES.get())
+        current = dict(_ACTIVE_LEASES.get() or {})
         current[owner_id] = token
         ctx_token = _ACTIVE_LEASES.set(current)
         try:

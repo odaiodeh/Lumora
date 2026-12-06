@@ -10,12 +10,14 @@ from lumora.sdk import (
     ChatMessage,
     ChatModel,
     ChatResponse,
+    ChatToolCall,
     HttpAuth,
     HttpClientPool,
     Plugin,
     ProbeResult,
     ProbeStatus,
     Ref,
+    ToolDefinition,
     resource_type,
 )
 
@@ -28,6 +30,18 @@ def _serialize_message(msg: ChatMessage) -> dict[str, Any]:
         out["name"] = msg.name
     if msg.tool_call_id is not None:
         out["tool_call_id"] = msg.tool_call_id
+    if msg.tool_calls:
+        out["tool_calls"] = [
+            {
+                "id": tc.id,
+                "type": "function",
+                "function": {
+                    "name": tc.name,
+                    "arguments": json.dumps(tc.arguments, sort_keys=True),
+                },
+            }
+            for tc in msg.tool_calls
+        ]
     return out
 
 
@@ -68,6 +82,7 @@ class _OpenAICompatibleChatClient:
         self,
         messages: tuple[ChatMessage, ...],
         *,
+        tools: tuple[ToolDefinition, ...] = (),
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> ChatResponse:
@@ -82,6 +97,18 @@ class _OpenAICompatibleChatClient:
             "model": self._cfg.model,
             "messages": [_serialize_message(m) for m in messages],
         }
+        if tools:
+            payload["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": dict(t.input_schema) or {"type": "object"},
+                    },
+                }
+                for t in tools
+            ]
         if temperature is not None:
             payload["temperature"] = temperature
         if max_tokens is not None:
@@ -100,9 +127,22 @@ class _OpenAICompatibleChatClient:
         data = json.loads(resp.text())
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
+        tool_calls: list[ChatToolCall] = []
+        for tc in msg.get("tool_calls") or ():
+            fn = tc.get("function") or {}
+            raw_args = fn.get("arguments", "{}")
+            parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+            tool_calls.append(
+                ChatToolCall(
+                    id=str(tc.get("id", "")),
+                    name=str(fn.get("name", "")),
+                    arguments=parsed_args,
+                )
+            )
         usage = data.get("usage") or {}
         return ChatResponse(
             content=str(msg.get("content") or ""),
+            tool_calls=tuple(tool_calls),
             model=str(data.get("model") or self._cfg.model),
             input_tokens=int(usage.get("prompt_tokens") or 0),
             output_tokens=int(usage.get("completion_tokens") or 0),

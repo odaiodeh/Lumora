@@ -1,0 +1,1 @@
+"""Git workspace operations plugin."""

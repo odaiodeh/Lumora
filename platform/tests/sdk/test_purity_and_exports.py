@@ -32,6 +32,9 @@ EXPECTED_SDK_ALL = frozenset(
         "RetrievedDocument",
         "SshCommandResult",
         "SshTransport",
+        "SubprocessResult",
+        "SubprocessRunner",
+        "WorkspaceFiles",
         # Context & inward ports
         "ApprovalDecision",
         "ApprovalPort",

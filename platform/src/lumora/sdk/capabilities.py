@@ -1,6 +1,6 @@
 """Pure vendor-neutral capability @port and @host_port declarations (K-01, K-03)."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
 from typing import Protocol
 
@@ -8,6 +8,7 @@ from pydantic import Field, JsonValue
 
 from lumora.sdk.keys import NonNegStrictInt, SdkModel
 from lumora.sdk.ports import HostLifetime, host_port, port
+from lumora.sdk.tools import ToolDefinition
 
 
 class ChatRole(StrEnum):
@@ -26,6 +27,7 @@ class ChatMessage(SdkModel):
     content: str
     name: str | None = None
     tool_call_id: str | None = None
+    tool_calls: tuple[ChatToolCall, ...] = ()
 
 
 class ChatToolCall(SdkModel):
@@ -55,6 +57,7 @@ class ChatModel(Protocol):
         self,
         messages: tuple[ChatMessage, ...],
         *,
+        tools: tuple[ToolDefinition, ...] = (),
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> ChatResponse: ...
@@ -140,3 +143,39 @@ class SshTransport(Protocol):
         private_key: str | None = None,
         timeout_seconds: float = 15.0,
     ) -> SshCommandResult: ...
+
+
+class SubprocessResult(SdkModel):
+    """Portable result returned by an attempt-scoped SubprocessRunner @host_port."""
+
+    exit_code: int
+    stdout: str = ""
+    stderr: str = ""
+    timed_out: bool = False
+    duration_ms: int = Field(default=0, ge=0)
+
+
+@host_port("lumora.host.subprocess@1", lifetime=HostLifetime.ATTEMPT, title="Subprocess Runner")
+class SubprocessRunner(Protocol):
+    """Attempt-scoped @host_port executing bounded argv commands without shell interpolation."""
+
+    async def run(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_seconds: float | None = None,
+        stdin: bytes | None = None,
+    ) -> SubprocessResult: ...
+
+
+@host_port("lumora.host.workspace@1", lifetime=HostLifetime.ATTEMPT, title="Workspace Files")
+class WorkspaceFiles(Protocol):
+    """Attempt-scoped @host_port providing execution-contained workspace file I/O."""
+
+    async def read_bytes(self, relative_path: str) -> bytes: ...
+
+    async def write_bytes(self, relative_path: str, data: bytes) -> None: ...
+
+    async def list_files(self, relative_dir: str = ".") -> tuple[str, ...]: ...

@@ -9,8 +9,11 @@ from fastapi.responses import JSONResponse
 from lumora.api.administration import router as administration_router
 from lumora.api.artifact_access import router as artifact_access_router
 from lumora.api.artifacts import router as artifacts_router
+from lumora.api.callables import router as callables_router
 from lumora.api.check_runs import router as check_runs_router
-from lumora.api.dependencies import Authenticator, HttpServices, ServicesFactory
+from lumora.api.dependencies import Authenticator, HttpServices, OccurrenceLookup, ServicesFactory
+from lumora.api.programs import occurrences_router
+from lumora.api.programs import router as programs_router
 from lumora.api.reporting import router as reporting_router
 from lumora.api.resources import router as resources_router
 from lumora.api.reviews import router as reviews_router
@@ -26,6 +29,8 @@ from lumora.executions.ports import (
     ExecutionRequestConflict,
     SubmissionUnconfirmed,
 )
+from lumora.programs.revisions.publisher import ProgramPublishService
+from lumora.programs.store import ProgramStore
 from lumora.resources.library import ResourceLibraryService
 from lumora.resources.probe import ResourceProbeService
 from lumora.services.access.administrators import AdministratorAccessUnavailable
@@ -61,6 +66,9 @@ def create_app(
     catalog: Catalog | None = None,
     resources: ResourceLibraryService | None = None,
     resource_probe: ResourceProbeService | None = None,
+    programs: ProgramStore | None = None,
+    program_publisher: ProgramPublishService | None = None,
+    occurrence_lookup: OccurrenceLookup | None = None,
     host_ports: Mapping[str, object] | None = None,
     artifacts=None,
     artifact_access=None,
@@ -81,6 +89,9 @@ def create_app(
             catalog,
             resources,
             resource_probe,
+            programs,
+            program_publisher,
+            occurrence_lookup,
             host_ports,
             artifacts,
             artifact_access,
@@ -117,6 +128,9 @@ def create_app(
             catalog=catalog,
             resources=resources,
             resource_probe=resource_probe,
+            programs=programs,
+            program_publisher=program_publisher,
+            occurrence_lookup=occurrence_lookup,
             host_ports=host_ports,
             artifacts=artifacts,
             artifact_access=artifact_access,
@@ -129,6 +143,9 @@ def create_app(
         )
 
     app.include_router(resources_router)
+    app.include_router(callables_router)
+    app.include_router(programs_router)
+    app.include_router(occurrences_router)
     app.include_router(artifacts_router)
     app.include_router(artifact_access_router)
     app.include_router(verifications_router)
@@ -138,7 +155,11 @@ def create_app(
     app.include_router(reporting_router)
     app.include_router(shares_router)
     app.include_router(administration_router)
+    _register_exception_handlers(app)
+    return app
 
+
+def _register_exception_handlers(app: FastAPI) -> None:
     async def permission_error(request: Request, error: Exception) -> JSONResponse:
         return JSONResponse(status_code=403, content={"detail": "Access denied"})
 
@@ -184,4 +205,3 @@ def create_app(
     app.add_exception_handler(SettingsUnavailable, unavailable_error)
     app.add_exception_handler(ExecutionAccessUnavailable, unavailable_error)
     app.add_exception_handler(WorkflowCredentialUnavailable, unavailable_error)
-    return app

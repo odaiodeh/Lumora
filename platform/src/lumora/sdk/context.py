@@ -32,11 +32,16 @@ class ApprovalRequest(SdkModel):
 
 
 class ApprovalDecision(SdkModel):
-    """Outcome of a mediated in-flight approval request."""
+    """Outcome of a mediated in-flight approval or durable human review decision."""
 
     approved: bool
     reason: str = ""
     actor_id: str | None = None
+    decision_id: str | None = None
+    response: JsonValue = None
+    expires_at_epoch_ms: int | None = None
+    superseded: bool = False
+    subject_digest: str | None = None
 
 
 class BudgetReport(SdkModel):

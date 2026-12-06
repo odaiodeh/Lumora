@@ -10,19 +10,20 @@ refusal is correct; a supported Linux host remains necessary. This is not an eng
 
 ## Current dependency: committed SDK
 
-Verified on 2026-10-30: the local Run Engine checkout is clean at commit
-`60393440efd3876cd6c81e0b013e8bf6d9167659`
-(`fix(graph): reject unknown condition labels before scheduling successors`),
-following the active-join commit `da10d1ac32e93a9752b9b5db1e0c71eced2f4b16`.
-It includes the five earlier integration extensions, durable ACTIVE joins and strict
-unknown-label routing.
-Use this committed baseline; do not apply the historical patches to it. Package
+Verified on 2026-12-05: the local Run Engine checkout is clean at commit
+`f9dbca150c3dab3e4054ca56a6c242e7dbbf0f99`
+(`feat(runtime): add dispatch-phase failure semantics and out-of-band attempt envelopes`),
+building on `60393440efd3876cd6c81e0b013e8bf6d9167659` and `da10d1ac32e93a9752b9b5db1e0c71eced2f4b16`.
+It includes all earlier integration extensions (`RE-01..RE-08`) plus both v4-Final
+generic runtime seams: **RE-10** (per-invocation `max_attempts`, caller-clamped
+timeouts, and fail-closed 3-state `FailureDescriptor.dispatch_phase`) and **RE-09**
+(dispatcher-only `AttemptEnvelopeProvider` and out-of-band `attempt_envelope` delivery).
+Use this committed baseline; do not apply historical patches to it. Package
 version `0.2.0` alone does not distinguish this source from earlier checkouts.
 This verification establishes a local commit, not a published release or push.
 
-Lumora imports `GraphBuilder`, `JoinPolicy` and `UnknownLabelPolicy` from the public
-`runengine` API and explicitly selects ACTIVE joins and ERROR label handling. It no longer depends on the local join
-prototype. See [development setup](../docs/program-platform-development.md).
+Lumora v4-Final uses Run Engine's coordination and invocation seams (`RE-09` and `RE-10`)
+without importing `runengine.programs.graph`. See [development setup](../docs/program-platform-development.md).
 
 | ID | Contract | Status on the committed baseline |
 | --- | --- | --- |
@@ -34,8 +35,8 @@ prototype. See [development setup](../docs/program-platform-development.md).
 | RE-06 | Conditional selected paths rejoin correctly | Implemented by committed ACTIVE joins, including pending frontier and loop/checkpoint handling. |
 | RE-07 | Explicit unknown-label failure | Fixed by `6039344`: validate the entire selection before scheduling, fail with `UNKNOWN_CONDITION_LABEL`, and omit returned values from diagnostics/condition events. Legacy IGNORE remains supported. |
 | RE-08 | Unresolved-join completion diagnostics | ACTIVE traversal now fails when retained dependencies cannot progress. Strict labels are supplied separately by RE-07; intentional termination need not execute the declared exit. |
-| **RE-09** | [Ephemeral out-of-band `attempt_envelope` delivery](run-engine-attempt-envelope-request.md) | **Specified (target M6).** Supersedes `run-engine-private-receiver-delivery-request.md`. K8s suspended-Job -> OwnerRef Secret -> resume + orphan GC; stdin prelude for Process/OpenShell/exec. |
-| **RE-10** | [Per-invocation `max_attempts` & fail-closed `DispatchPhase`](run-engine-invocation-retry-descriptor-request.md) | **Specified (target M3).** Propagates `max_attempts=1` to Temporal + 3-state `PRE_DISPATCH \| DISPATCHED \| UNKNOWN` (default `UNKNOWN`). |
+| **RE-09** | [Ephemeral out-of-band `attempt_envelope` delivery](run-engine-attempt-envelope-request.md) | **Implemented in `f9dbca1` (consumed in M6).** Supersedes `run-engine-private-receiver-delivery-request.md`. Dispatcher-only `AttemptEnvelopeProvider` with `AttemptOrigin`; K8s suspended-Job -> OwnerRef 0400 Secret -> resume + orphan GC; framed stdin prelude for Process/OpenShell/Pod exec. |
+| **RE-10** | [Per-invocation `max_attempts` & fail-closed `DispatchPhase`](run-engine-invocation-retry-descriptor-request.md) | **Implemented in `f9dbca1` (consumed in M3).** Per-invocation `max_attempts`, `start_to_close_timeout`, `schedule_to_start_timeout` propagated to Local and Temporal + 3-state `DispatchPhase = PRE_DISPATCH \| DISPATCHED \| UNKNOWN` (default `UNKNOWN`). |
 
 ### v4-Final Lumora <-> Run Engine Seam Boundary
 

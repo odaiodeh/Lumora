@@ -12,8 +12,6 @@ from pydantic import ValidationError
 
 from lumora.bootstrap.v4 import build_v4_catalog
 from lumora.operations.host import (
-    SubprocessRunner,
-    WorkspaceFiles,
     WorkspacePaths,
     network_environment,
 )
@@ -32,6 +30,8 @@ from lumora.sdk import (
     ProbeStatus,
     SshCommandResult,
     SshTransport,
+    SubprocessRunner,
+    WorkspaceFiles,
     get_host_port_metadata,
 )
 from plugins.auth.plugin import StaticBearerAuthConfig, StaticHeaderAuthConfig

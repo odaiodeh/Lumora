@@ -199,6 +199,26 @@ class Plugin:
     coordinators: tuple[Any, ...] = ()
     policy_presets: tuple[PolicyPreset, ...] = field(default_factory=tuple)
 
+    def _validate_entries(
+        self,
+        items: tuple[Any, ...],
+        *,
+        predicate: Any,
+        key_fn: Any,
+        label: str,
+        decorator_label: str,
+    ) -> None:
+        seen: set[str] = set()
+        for item in items:
+            if not predicate(item):
+                raise TypeError(
+                    f"Plugin {self.key!r} {label} {item!r} is not {decorator_label}"
+                )
+            key = key_fn(item)
+            if key in seen:
+                raise ValueError(f"Duplicate {decorator_label} {key!r} in plugin {self.key!r}")
+            seen.add(key)
+
     def __post_init__(self) -> None:
         validate_identifier(self.key, kind="plugin key")
         validate_semver(self.version)
@@ -207,76 +227,52 @@ class Plugin:
                 "Python Plugin instances are restricted to TrustTier.TRUSTED_CODE; "
                 "Tier-2 plugins must register via signed JSON PluginManifest (S-02)"
             )
-        seen_ports: set[str] = set()
-        for item in self.ports:
-            if not is_port(item):
-                raise TypeError(f"Plugin {self.key!r} port entry {item!r} is not @port-decorated")
-            key = get_port_metadata(item).key
-            if key in seen_ports:
-                raise ValueError(f"Duplicate @port {key!r} in plugin {self.key!r}")
-            seen_ports.add(key)
-
-        seen_host_ports: set[str] = set()
-        for item in self.host_ports:
-            if not is_host_port(item):
-                raise TypeError(
-                    f"Plugin {self.key!r} host_port entry {item!r} is not @host_port-decorated"
-                )
-            key = get_host_port_metadata(item).key
-            if key in seen_host_ports:
-                raise ValueError(f"Duplicate @host_port {key!r} in plugin {self.key!r}")
-            seen_host_ports.add(key)
-
-        seen_contracts: set[str] = set()
-        for item in self.contracts:
-            if not is_contract(item):
-                raise TypeError(
-                    f"Plugin {self.key!r} contract entry {item!r} is not @contract-decorated"
-                )
-            key = get_contract_metadata(item).key
-            if key in seen_contracts:
-                raise ValueError(f"Duplicate @contract {key!r} in plugin {self.key!r}")
-            seen_contracts.add(key)
-
-        seen_adapters: set[str] = set()
-        for adapter in self.adapters:
-            if not isinstance(adapter, ContractAdapter):
-                raise TypeError(f"Plugin {self.key!r} adapter {adapter!r} is not a ContractAdapter")
-            if adapter.key in seen_adapters:
-                raise ValueError(
-                    f"Duplicate ContractAdapter {adapter.key!r} in plugin {self.key!r}"
-                )
-            seen_adapters.add(adapter.key)
-
-        seen_resources: set[str] = set()
-        for res in self.resources:
-            if not is_resource_type(res):
-                raise TypeError(
-                    f"Plugin {self.key!r} resource {res!r} is not @resource_type-decorated"
-                )
-            key = get_resource_spec(res).key
-            if key in seen_resources:
-                raise ValueError(f"Duplicate @resource_type {key!r} in plugin {self.key!r}")
-            seen_resources.add(key)
-
-        seen_operations: set[str] = set()
-        for op in self.operations:
-            if not is_operation_type(op):
-                raise TypeError(
-                    f"Plugin {self.key!r} operation {op!r} is not @operation_type-decorated"
-                )
-            key = get_operation_spec(op).key
-            if key in seen_operations:
-                raise ValueError(f"Duplicate @operation_type {key!r} in plugin {self.key!r}")
-            seen_operations.add(key)
-
-        seen_coordinators: set[str] = set()
-        for coord in self.coordinators:
-            if not is_coordinator_type(coord):
-                raise TypeError(
-                    f"Plugin {self.key!r} coordinator {coord!r} is not @coordinator_type-decorated"
-                )
-            key = get_coordinator_spec(coord).key
-            if key in seen_coordinators:
-                raise ValueError(f"Duplicate @coordinator_type {key!r} in plugin {self.key!r}")
-            seen_coordinators.add(key)
+        self._validate_entries(
+            self.ports,
+            predicate=is_port,
+            key_fn=lambda item: get_port_metadata(item).key,
+            label="port entry",
+            decorator_label="@port-decorated",
+        )
+        self._validate_entries(
+            self.host_ports,
+            predicate=is_host_port,
+            key_fn=lambda item: get_host_port_metadata(item).key,
+            label="host_port entry",
+            decorator_label="@host_port-decorated",
+        )
+        self._validate_entries(
+            self.contracts,
+            predicate=is_contract,
+            key_fn=lambda item: get_contract_metadata(item).key,
+            label="contract entry",
+            decorator_label="@contract-decorated",
+        )
+        self._validate_entries(
+            self.adapters,
+            predicate=lambda item: isinstance(item, ContractAdapter),
+            key_fn=lambda item: item.key,
+            label="adapter",
+            decorator_label="a ContractAdapter",
+        )
+        self._validate_entries(
+            self.resources,
+            predicate=is_resource_type,
+            key_fn=lambda item: get_resource_spec(item).key,
+            label="resource",
+            decorator_label="@resource_type-decorated",
+        )
+        self._validate_entries(
+            self.operations,
+            predicate=is_operation_type,
+            key_fn=lambda item: get_operation_spec(item).key,
+            label="operation",
+            decorator_label="@operation_type-decorated",
+        )
+        self._validate_entries(
+            self.coordinators,
+            predicate=is_coordinator_type,
+            key_fn=lambda item: get_coordinator_spec(item).key,
+            label="coordinator",
+            decorator_label="@coordinator_type-decorated",
+        )

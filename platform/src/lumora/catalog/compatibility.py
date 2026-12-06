@@ -102,10 +102,7 @@ def matches_slot_requires(
     if isinstance(descriptor, OperationDescriptor):
         if requires.effects_in is not None and descriptor.effects not in requires.effects_in:
             return False
-        if (
-            requires.mediation_in is not None
-            and descriptor.mediation not in requires.mediation_in
-        ):
+        if requires.mediation_in is not None and descriptor.mediation not in requires.mediation_in:
             return False
         return True
     return requires.effects_in is None and requires.mediation_in is None

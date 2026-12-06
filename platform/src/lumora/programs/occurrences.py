@@ -1,0 +1,157 @@
+"""Resumable step.uid#visit occurrence tracking and cursor pagination (C8 backend, K-05)."""
+
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import Field
+
+from lumora.sdk import SdkModel
+
+
+class StepOccurrenceStatus(StrEnum):
+    """Lifecycle state of a single step.uid#visit execution occurrence."""
+
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class StepOccurrence(SdkModel):
+    """Single addressable execution occurrence keyed by (step.uid#visit, call_key)."""
+
+    cursor: int = Field(ge=1)
+    execution_id: str = Field(min_length=1)
+    occurrence_key: str = Field(min_length=1)
+    call_key: str = Field(min_length=1)
+    target_kind: Literal["operation", "program"]
+    target_key: str = Field(min_length=1)
+    attempt: int = Field(default=1, ge=1)
+    status: StepOccurrenceStatus = StepOccurrenceStatus.RUNNING
+    child_execution_id: str | None = None
+    started_epoch_ms: int = Field(ge=0)
+    finished_epoch_ms: int | None = Field(default=None, ge=0)
+    error_message: str | None = None
+
+
+class OccurrenceCursorPage(SdkModel):
+    """Resumable cursor page of StepOccurrence records for UI overlays (C8)."""
+
+    execution_id: str
+    items: tuple[StepOccurrence, ...] = ()
+    next_cursor: int | None = Field(default=None, ge=1)
+    total: int = Field(default=0, ge=0)
+    has_more: bool = False
+
+
+class OccurrenceRecorder:
+    """Append/update-only occurrence log advancing cursor on every state transition (C8)."""
+
+    def __init__(self, execution_id: str) -> None:
+        self._execution_id = execution_id
+        self._cursor = 0
+        self._by_key: dict[tuple[str, str], StepOccurrence] = {}
+
+    def record_start(
+        self,
+        *,
+        occurrence_key: str,
+        call_key: str,
+        target_kind: Literal["operation", "program"],
+        target_key: str,
+        started_epoch_ms: int,
+        attempt: int = 1,
+        child_execution_id: str | None = None,
+    ) -> StepOccurrence:
+        self._cursor += 1
+        rec = StepOccurrence(
+            cursor=self._cursor,
+            execution_id=self._execution_id,
+            occurrence_key=occurrence_key,
+            call_key=call_key,
+            target_kind=target_kind,
+            target_key=target_key,
+            attempt=attempt,
+            status=StepOccurrenceStatus.RUNNING,
+            child_execution_id=child_execution_id,
+            started_epoch_ms=started_epoch_ms,
+        )
+        self._by_key[(occurrence_key, call_key)] = rec
+        return rec
+
+    def record_finish(
+        self,
+        *,
+        occurrence_key: str,
+        call_key: str,
+        status: StepOccurrenceStatus,
+        finished_epoch_ms: int,
+        child_execution_id: str | None = None,
+        error_message: str | None = None,
+    ) -> StepOccurrence | None:
+        current = self._by_key.get((occurrence_key, call_key))
+        if current is None:
+            return None
+        self._cursor += 1
+        updated = current.model_copy(
+            update={
+                "cursor": self._cursor,
+                "status": status,
+                "finished_epoch_ms": finished_epoch_ms,
+                "child_execution_id": child_execution_id or current.child_execution_id,
+                "error_message": error_message,
+            }
+        )
+        self._by_key[(occurrence_key, call_key)] = updated
+        return updated
+
+    def list_since(self, *, after_cursor: int = 0, limit: int = 100) -> OccurrenceCursorPage:
+        if after_cursor < 0:
+            raise ValueError("after_cursor must be >= 0")
+        if limit < 1 or limit > 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        ordered = sorted(self._by_key.values(), key=lambda rec: rec.cursor)
+        filtered = [rec for rec in ordered if rec.cursor > after_cursor]
+        page_items = tuple(filtered[:limit])
+        has_more = len(filtered) > limit
+        next_cursor = page_items[-1].cursor if page_items else None
+        return OccurrenceCursorPage(
+            execution_id=self._execution_id,
+            items=page_items,
+            next_cursor=next_cursor,
+            total=len(self._by_key),
+            has_more=has_more,
+        )
+
+    def all_occurrences(self) -> tuple[StepOccurrence, ...]:
+        return tuple(sorted(self._by_key.values(), key=lambda rec: rec.cursor))
+
+    @property
+    def latest_cursor(self) -> int:
+        return self._cursor
+
+
+class OccurrenceRegistry:
+    """Owner-scoped registry of live/completed execution OccurrenceRecorders (C8)."""
+
+    def __init__(self) -> None:
+        self._entries: dict[str, tuple[str, OccurrenceRecorder]] = {}
+
+    def register(self, execution_id: str, owner_id: str, recorder: OccurrenceRecorder) -> None:
+        self._entries[execution_id] = (owner_id, recorder)
+
+    async def lookup(
+        self,
+        execution_id: str,
+        owner_id: str,
+        *,
+        after_cursor: int = 0,
+        limit: int = 100,
+    ) -> OccurrenceCursorPage | None:
+        entry = self._entries.get(execution_id)
+        if entry is None:
+            return None
+        rec_owner, recorder = entry
+        if rec_owner != owner_id:
+            return None
+        return recorder.list_since(after_cursor=after_cursor, limit=limit)

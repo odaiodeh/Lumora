@@ -259,13 +259,14 @@ class ResourceDagBuilder:
         *,
         host_ports: Mapping[str, object] | None = None,
         owner_id: str | None = None,
+        secret_sink: set[str] | None = None,
     ) -> AsyncIterator[BuiltResourceGraph]:
         """Build a validated DAG of root Ref[P] dependencies with guaranteed LIFO teardown."""
         host_port_map = dict(host_ports or {})
         records, edges_by_id = await self._plan_and_validate(roots, owner_id=owner_id)
         shared_instances: dict[UUID, Any] = {}
         resolved_roots: dict[str, Any] = {}
-        collected_secrets: set[str] = set()
+        collected_secrets: set[str] = secret_sink if secret_sink is not None else set()
 
         async with AsyncExitStack() as stack:
             for req in roots:
@@ -319,6 +320,7 @@ class ResourceDagBuilder:
         *,
         host_ports: Mapping[str, object] | None = None,
         owner_id: str | None = None,
+        secret_sink: set[str] | None = None,
     ) -> AsyncIterator[BuiltResourceGraph]:
         """Build all Ref[P] dependencies declared in a canonical wire Resource/Operation config."""
         edges = extract_ref_edges(config, ref_fields)
@@ -331,5 +333,7 @@ class ResourceDagBuilder:
             )
             for edge in edges
         )
-        async with self.build_roots(roots, host_ports=host_ports, owner_id=owner_id) as graph:
+        async with self.build_roots(
+            roots, host_ports=host_ports, owner_id=owner_id, secret_sink=secret_sink
+        ) as graph:
             yield graph

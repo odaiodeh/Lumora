@@ -90,6 +90,38 @@ class CoordinatorSpec(SdkModel):
     description: str = ""
 
 
+def _scan_type_for_connectors(
+    annotation: type,
+    *,
+    visited_types: set[type],
+) -> tuple[bool, bool]:
+    if issubclass(annotation, Ref):
+        return True, False
+    if issubclass(annotation, (Slot, ProgramSlot)):
+        return False, True
+    if annotation in visited_types:
+        return False, False
+    if issubclass(annotation, BaseModel):
+        visited_types.add(annotation)
+        field_types = [info.annotation for info in annotation.model_fields.values()]
+    elif dataclasses.is_dataclass(annotation) or is_typeddict(annotation):
+        visited_types.add(annotation)
+        try:
+            hints = get_type_hints(annotation, include_extras=True)
+        except Exception:
+            hints = getattr(annotation, "__annotations__", {})
+        field_types = list(hints.values())
+    else:
+        return False, False
+    has_ref = False
+    has_slot = False
+    for field_type in field_types:
+        r, s = _scan_annotation_for_connectors(field_type, visited_types=visited_types)
+        has_ref = has_ref or r
+        has_slot = has_slot or s
+    return has_ref, has_slot
+
+
 def _scan_annotation_for_connectors(
     annotation: Any,
     *,
@@ -99,39 +131,7 @@ def _scan_annotation_for_connectors(
     if annotation is None:
         return False, False
     if isinstance(annotation, type):
-        if issubclass(annotation, Ref):
-            return True, False
-        if issubclass(annotation, (Slot, ProgramSlot)):
-            return False, True
-        if issubclass(annotation, BaseModel):
-            if annotation in visited_types:
-                return False, False
-            visited_types.add(annotation)
-            has_ref = False
-            has_slot = False
-            for field_info in annotation.model_fields.values():
-                r, s = _scan_annotation_for_connectors(
-                    field_info.annotation, visited_types=visited_types
-                )
-                has_ref = has_ref or r
-                has_slot = has_slot or s
-            return has_ref, has_slot
-        if dataclasses.is_dataclass(annotation) or is_typeddict(annotation):
-            if annotation in visited_types:
-                return False, False
-            visited_types.add(annotation)
-            has_ref = False
-            has_slot = False
-            try:
-                hints = get_type_hints(annotation, include_extras=True)
-            except Exception:
-                hints = getattr(annotation, "__annotations__", {})
-            for field_type in hints.values():
-                r, s = _scan_annotation_for_connectors(field_type, visited_types=visited_types)
-                has_ref = has_ref or r
-                has_slot = has_slot or s
-            return has_ref, has_slot
-        return False, False
+        return _scan_type_for_connectors(annotation, visited_types=visited_types)
 
     origin = get_origin(annotation)
     if origin is Annotated:

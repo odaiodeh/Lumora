@@ -9,6 +9,9 @@ from fastapi import Depends, HTTPException, Request
 
 from lumora.api.verification_auth import EvidenceAuthenticator
 from lumora.catalog import Catalog
+from lumora.programs.occurrences import OccurrenceCursorPage
+from lumora.programs.revisions.publisher import ProgramPublishService
+from lumora.programs.store import ProgramStore
 from lumora.resources.library import ResourceLibraryService
 from lumora.resources.probe import ResourceProbeService
 from lumora.services.access.admission import WorkflowAccessService
@@ -27,6 +30,7 @@ from lumora.services.verification.check_service import CheckRunService
 from lumora.services.verification.service import VerificationService
 
 type Authenticator = Callable[[Request], Awaitable[Identity]]
+type OccurrenceLookup = Callable[..., Awaitable[OccurrenceCursorPage | None]]
 
 
 @dataclass(frozen=True)
@@ -35,6 +39,9 @@ class HttpServices:
     catalog: Catalog | None = None
     resources: ResourceLibraryService | None = None
     resource_probe: ResourceProbeService | None = None
+    programs: ProgramStore | None = None
+    program_publisher: ProgramPublishService | None = None
+    occurrence_lookup: OccurrenceLookup | None = None
     host_ports: Mapping[str, object] | None = None
     share_notifications: ShareNotifications | None = None
     artifacts: ArtifactService | None = None

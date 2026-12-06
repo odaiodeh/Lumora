@@ -102,4 +102,12 @@ target-version = "py314"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP"]
+select = ["E", "F", "I", "UP", "B", "S", "ASYNC", "C901", "ERA001", "PIE"]
+ignore = ["S101", "B010", "ASYNC109"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.per-file-ignores]
+"src/lumora/resources/secrets.py" = ["S105"]
+"tests/**" = ["ASYNC240", "B017", "C901", "S105", "S106", "S108", "S110", "S603", "S607"]

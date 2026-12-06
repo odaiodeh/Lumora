@@ -11,6 +11,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 
 from lumora.bootstrap.settings.plugins import DEFAULT_PLUGINS
 from lumora.catalog import Catalog
+from lumora.programs import CORE_PROGRAMS_PLUGIN
 from lumora.resources.adapters.http_pool import DestinationPolicy, HttpxClientPool
 from lumora.resources.adapters.mongo_store import MongoResourceStore
 from lumora.resources.adapters.secret_cipher import FernetSecretCipher
@@ -22,6 +23,7 @@ from lumora.resources.store import (
     ResourceStore,
 )
 from lumora.sdk import HttpClientPool, Plugin, SshTransport, get_host_port_metadata
+from plugins.human_review.plugin import ReviewDecisionLedger, ReviewDecisionStore
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,7 @@ class V4ResourceServices:
 def build_v4_catalog(modules: Iterable[str] = DEFAULT_PLUGINS) -> Catalog:
     """Load and validate all installed Tier-1 v4 Plugin manifests."""
     catalog = Catalog()
+    catalog.register_plugin(CORE_PROGRAMS_PLUGIN)
     for module_name in dict.fromkeys(modules):
         module = import_module(module_name)
         plugin = getattr(module, "PLUGIN", None)
@@ -86,6 +89,7 @@ async def compose_v4_resources(
         host_ports: dict[str, object] = {
             get_host_port_metadata(HttpClientPool).key: http_pool,
             get_host_port_metadata(SshTransport).key: ssh_transport,
+            get_host_port_metadata(ReviewDecisionStore).key: ReviewDecisionLedger(),
         }
         library = ResourceLibraryService(catalog, store, cipher=cipher)
         probe = ResourceProbeService(catalog, store, cipher=cipher)

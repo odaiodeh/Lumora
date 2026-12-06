@@ -76,19 +76,24 @@ Applies to all Python, TypeScript, UI, Helm, integration, and Markdown changes.
   relative link checks, and v4 production anti-slop limits. Never reintroduce any
   legacy v3 symbol or allowlist.
 
-## Anti-Slop & Review Hygiene
+## Anti-Slop, Design Taste & Review Hygiene
 
-- **Mechanical Budgets (enforced by AST test):** Every v4 production module is
-  `<= 450` lines, every production function/method is `<= 90` lines, with zero
-  `eval()`/`exec()`, zero `# noqa: S` security-lint suppressions, and zero private
-  `_...` plumbing parameters on public functions or methods.
+- **Single Always-Loaded Contract:** Follow `AGENTS.md` (engineering & design taste)
+  and run `./scripts/v4_gate.sh` after every edit AND after every review-fix pass.
+- **Mechanical Budgets (enforced by `./scripts/v4_gate.sh`):** Strict `ruff`
+  (`E,F,I,UP,B,S,ASYNC,C901<=15`), every v4 production module `<= 450` lines,
+  every production function/method `<= 90` lines, zero `eval()`/`exec()`, zero
+  `# noqa: S`, zero private `_...` parameters on public APIs, zero cross-object
+  `_private` attribute poking, zero hidden mutable module globals/singletons,
+  and zero unregistered/test plugins inside `platform/src/plugins/`.
 - **Refactor at the Root:** Fix bugs and review findings by decomposing cohesive
-  responsibilities cleanly—never by bolting ad-hoc flags, nested closures, or
-  duplicate guards onto existing methods.
+  responsibilities cleanly—never by bolting ad-hoc flags, nested closures,
+  global dicts, or duplicate guards onto existing methods.
 - **Cohesive Tests:** Put every regression test as a small, focused test inside
-  its owning feature test module; never create catch-all
-  `test_*_review_regressions.py` mega-files.
+  its owning feature test module (`<= 600` lines/file, `<= 200` lines/fn,
+  module-scope imports only); never create catch-all
+  `test_*_review_regressions.py` or `test_*_pass*_regressions.py` mega-files.
 - **Bounded Adversarial Reviews:** Cap adversarial review at **max 2 passes per
-  milestone** (1 audit + at most 1 re-check). Only ADR, security/secret/SSRF,
-  concurrency/replay/teardown, DSM/hexagonal, or core contract breaks are
-  `BLOCKING`; re-checks also flag review-induced bloat.
+  milestone** (1 audit + at most 1 re-check), auditing both correctness/ADR
+  invariants and `AGENTS.md` design taste, and re-running `./scripts/v4_gate.sh`
+  after every pass.

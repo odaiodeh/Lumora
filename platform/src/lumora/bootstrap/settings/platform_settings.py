@@ -137,11 +137,7 @@ class PlatformSettings(WorkflowAccessSettings):
         if self.reviews_enabled and self.storage != StorageKind.MONGO:
             raise ValueError("Human Review requires durable Mongo records")
         if not self.verification_enabled:
-            if (
-                self.verification_policies
-                or self.verification_authorities
-                or self.program_checks
-            ):
+            if self.verification_policies or self.verification_authorities or self.program_checks:
                 raise ValueError("Verification policies/authorities require verification services")
         elif self.storage != StorageKind.MONGO:
             raise ValueError("Verification requires durable Mongo application records")

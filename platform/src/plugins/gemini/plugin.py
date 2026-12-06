@@ -11,12 +11,14 @@ from lumora.sdk import (
     ChatModel,
     ChatResponse,
     ChatRole,
+    ChatToolCall,
     HttpAuth,
     HttpClientPool,
     Plugin,
     ProbeResult,
     ProbeStatus,
     Ref,
+    ToolDefinition,
     resource_type,
 )
 
@@ -27,6 +29,64 @@ class GeminiChatConfig(BaseModel):
     model: str = Field(default="gemini-2.5-pro", min_length=1)
     base_url: str = Field(default="https://generativelanguage.googleapis.com/v1beta", min_length=1)
     timeout_seconds: float = Field(default=30.0, gt=0)
+
+
+def _encode_gemini_messages(
+    messages: tuple[ChatMessage, ...],
+) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    system_parts: list[dict[str, str]] = []
+    contents: list[dict[str, Any]] = []
+    for msg in messages:
+        if msg.role is ChatRole.SYSTEM:
+            system_parts.append({"text": msg.content})
+        elif msg.role is ChatRole.TOOL:
+            fn_name = msg.name or msg.tool_call_id
+            if not fn_name:
+                raise ValueError(
+                    "Gemini ChatRole.TOOL messages require a tool name or tool_call_id"
+                )
+            contents.append(
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "functionResponse": {
+                                "name": fn_name,
+                                "response": {"content": msg.content},
+                            }
+                        }
+                    ],
+                }
+            )
+        elif msg.role is ChatRole.ASSISTANT:
+            model_parts: list[dict[str, Any]] = []
+            if msg.content:
+                model_parts.append({"text": msg.content})
+            for tc in msg.tool_calls:
+                model_parts.append({"functionCall": {"name": tc.name, "args": dict(tc.arguments)}})
+            contents.append({"role": "model", "parts": model_parts or [{"text": ""}]})
+        else:
+            contents.append({"role": "user", "parts": [{"text": msg.content}]})
+    return system_parts, contents
+
+
+def _parse_gemini_tool_calls(parts: list[Any]) -> tuple[ChatToolCall, ...]:
+    tool_calls: list[ChatToolCall] = []
+    for idx, part in enumerate(parts):
+        if not isinstance(part, dict):
+            continue
+        fc = part.get("functionCall")
+        if isinstance(fc, dict) and fc.get("name"):
+            raw_args = fc.get("args")
+            args_dict = dict(raw_args) if isinstance(raw_args, dict) else {}
+            tool_calls.append(
+                ChatToolCall(
+                    id=str(fc.get("id") or f"gemini-call-{idx + 1}"),
+                    name=str(fc["name"]),
+                    arguments=args_dict,
+                )
+            )
+    return tuple(tool_calls)
 
 
 class _GeminiChatClient:
@@ -44,6 +104,7 @@ class _GeminiChatClient:
         self,
         messages: tuple[ChatMessage, ...],
         *,
+        tools: tuple[ToolDefinition, ...] = (),
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> ChatResponse:
@@ -51,36 +112,21 @@ class _GeminiChatClient:
         headers = dict(await self._auth.headers(method="POST", url=url))
         headers.setdefault("Content-Type", "application/json")
 
-        system_parts: list[dict[str, str]] = []
-        contents: list[dict[str, Any]] = []
-        for msg in messages:
-            if msg.role is ChatRole.SYSTEM:
-                system_parts.append({"text": msg.content})
-            elif msg.role is ChatRole.TOOL:
-                fn_name = msg.name or msg.tool_call_id
-                if not fn_name:
-                    raise ValueError(
-                        "Gemini ChatRole.TOOL messages require a tool name or tool_call_id"
-                    )
-                contents.append(
-                    {
-                        "role": "user",
-                        "parts": [
-                            {
-                                "functionResponse": {
-                                    "name": fn_name,
-                                    "response": {"content": msg.content},
-                                }
-                            }
-                        ],
-                    }
-                )
-            elif msg.role is ChatRole.ASSISTANT:
-                contents.append({"role": "model", "parts": [{"text": msg.content}]})
-            else:
-                contents.append({"role": "user", "parts": [{"text": msg.content}]})
-
+        system_parts, contents = _encode_gemini_messages(messages)
         payload: dict[str, Any] = {"contents": contents}
+        if tools:
+            payload["tools"] = [
+                {
+                    "functionDeclarations": [
+                        {
+                            "name": t.name,
+                            "description": t.description,
+                            "parameters": dict(t.input_schema) or {"type": "object"},
+                        }
+                        for t in tools
+                    ]
+                }
+            ]
         if system_parts:
             payload["systemInstruction"] = {"parts": system_parts}
 
@@ -109,6 +155,7 @@ class _GeminiChatClient:
         usage = data.get("usageMetadata") or {}
         return ChatResponse(
             content=text,
+            tool_calls=_parse_gemini_tool_calls(parts),
             model=self._cfg.model,
             input_tokens=int(usage.get("promptTokenCount") or 0),
             output_tokens=int(usage.get("candidatesTokenCount") or 0),

@@ -13,6 +13,9 @@ from lumora.sdk.capabilities import (
     RetrievedDocument,
     SshCommandResult,
     SshTransport,
+    SubprocessResult,
+    SubprocessRunner,
+    WorkspaceFiles,
 )
 from lumora.sdk.context import (
     ApprovalDecision,
@@ -124,6 +127,9 @@ __all__ = [
     "RetrievedDocument",
     "SshCommandResult",
     "SshTransport",
+    "SubprocessResult",
+    "SubprocessRunner",
+    "WorkspaceFiles",
     # Context & inward ports
     "ApprovalDecision",
     "ApprovalPort",
