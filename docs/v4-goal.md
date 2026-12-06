@@ -141,13 +141,13 @@ Enforce ADR-0003 alongside existing structural `WorkBudget` (dispatches, childre
 
 ## 9. 1:1 UNIFIED UI AND AUTHORITATIVE OBSERVATION
 
-Evolve the React / React Flow UI into an exact 1:1 reflection of the v4 mental model:
-- 4-tab Library: Programs | Operations | Resources | My Connections (plus Executions Workbench, Reviews Inbox, and Triggers view).
-- 100% schema-driven pickers: `Ref[P] -> GET /api/resources?provides=<P>`; `Slot[C]` & `CallStep -> GET /api/callables?contract=<C>`; `ProgramSlot[C] -> GET /api/callables?contract=<C>&kind=program`.
-- Authoring: `CallStep` + `MatchRoute`/`RuleRoute` canvas, inline Resource `.probe()` Test Connection, OAuth 3LO Connect flow, `RevisionManifest` drift badges with 1-click republish, explicit revision adoption, and owned inline controls.
-- Observation: authorized snapshots, resumable cursors, `step.uid#visit` occurrence/attempt/child correlation, live `DELTA`/`LATEST`/`DURABLE` streams, mediated tool approvals, `ExecutionBudget` burn meters, and explicit gap/disconnection handling.
+Evolve the React / React Flow UI into an exact 1:1 **Developer Cockpit Studio** reflection of the v4 mental model:
+- **Single-surface Studio shell & transport boundary:** Clean hairline IDE layout (thin icon activity rail, edge-to-edge dot-grid spatial stage, floating minimal HUD, contextual right inspector, `Cmd+K` palette — zero card-in-card dashboard clutter), unified **Action Inbox** (Human Reviews + mediated tool approvals + drift/reauth alerts), 4-tab `Library`, `Triggers`, and a single typed `ControlPlaneClient` with configurable `baseUrl`/auth headers (desktop-ready for post-v4 packaging without hardcoded same-origin fetches).
+- **4-tab Library & schema-driven pickers:** `Programs | Operations | Resources | My Connections`, with 100% schema-driven pickers (`Ref[P] -> GET /api/resources?provides=<P>`; `Slot[C]` & `CallStep -> GET /api/callables?contract=<C>`; `ProgramSlot[C] -> GET /api/callables?contract=<C>&kind=program`), including an inline `+ Add Step` canvas picker distinguishing `OP` (`Effects`/`Mediation`), `PROGRAM` (`ProgramSlot` + pinned revision), and `REVIEW` bridge callables.
+- **Unified Design | JSON Draft | Live Run canvas:** Build `lumora.graph@1` flows visually with typed `CallStep` nodes and first-class clickable `MatchRoute` branch edges and `RuleRoute` conditional/bounded-loop edges (loop visit guards tied to `WorkBudget`), toggle seamlessly to two-way synced `JSON Draft`, or flip to `Live Run` on the exact same spatial graph. Includes inline Resource `.probe()` Test Connection, OAuth 3LO Connect flow, `RevisionManifest` drift badges with 1-click republish, explicit revision adoption, and owned inline controls.
+- **Authoritative observation & Control-Plane UI seams:** Authorized snapshots, resumable cursors, in-place `step.uid#visit` loop/occurrence/attempt/child correlation, live `DELTA`/`LATEST`/`DURABLE` streams, inline mediated tool approvals, floating `ExecutionBudget` burn/hold/deadline HUD, and explicit gap/disconnection handling, backed by thin Control-Plane list/execute/approvals admission endpoints (`GET /api/admissions`, `POST /api/admissions/{execution_id}/execute`, `GET /api/admissions/{execution_id}/approvals`).
 
-Keep UI semantics in application contracts; maintain accessible status labels, contrast, keyboard alternatives, and reduced-motion support.
+Keep UI semantics in application contracts; maintain accessible status labels, contrast, keyboard alternatives, and reduced-motion support. Native desktop packaging, MCP server/CLI, and live mid-run steering remain cleanly post-v4 (zero dead stubs in M7/M8).
 
 ## 10. VERIFICATION CADENCE, EXISTING TEST MIGRATION, AND ADVERSARIAL REVIEW GATE
 

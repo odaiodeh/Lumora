@@ -57,12 +57,17 @@ is superseded; zero work targets legacy Program v13.
   2-pass Astra 6.2 High review & remediation
   ([evidence](evidence/2026-12-06-m6-ingress-policy-zero-vault.md)).
 
-## Active Step: `M7` — 1:1 Product UI Cutover
+## Active Step: `M7` — 1:1 Product UI Cutover (Developer Cockpit Studio)
 
-- **Build:** 4-tab Library (`Programs | Operations | Resources | My Connections`),
-  `Executions`, `Reviews`, `Triggers`; schema pickers; `CallStep` + local
-  route canvas; `.probe()`; OAuth 3LO Connect; drift/republish; resumable
-  overlays & budget meters (**C8 UI**).
+- **Build:** Single-surface Developer Cockpit Studio (thin icon activity rail,
+  edge-to-edge dot-grid React Flow canvas with in-place `Design | JSON Draft |
+  Live Run` mode switch, clickable `MatchRoute` branch & `RuleRoute` bounded-loop
+  edges, inline `+ Add Step` schema callable/resource picker, hairline contextual
+  right inspector, floating canvas/budget HUD, `Cmd+K`, unified `Action Inbox`,
+  4-tab `Library` `Programs | Operations | Resources | My Connections`, `Triggers`,
+  typed configurable-baseUrl `ControlPlaneClient`), thin `/api/admissions`
+  list/execute/approvals endpoints, inline `.probe()`, OAuth 3LO Connect,
+  drift/republish, resumable `step.uid#visit` overlays & budget meters (**C8 UI**).
 - **Delete Gate:** Delete `ConditionalRouteEditor.tsx`, `ElementContracts.tsx`,
   `ResourceCategory` pickers, legacy `AgentRepository`/`AgenticTemplates`/`ScheduledWorkflows`.
 - **Verify:** `tsc`, `vite build`, API contract checks, full browser E2E journey.
