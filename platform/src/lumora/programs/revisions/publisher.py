@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import Mapping
+from typing import Any, Protocol
 from uuid import UUID
 
 from pydantic import JsonValue, ValidationError
@@ -49,6 +50,12 @@ from lumora.resources.store import ResourceStore
 from lumora.sdk import OperationBinding, ProgramBinding, SlotRequires
 
 
+class PublishPolicyHook(Protocol):
+    """Downward port allowing DP9 AdmissionPolicy to gate DP6 Publish without upward imports."""
+
+    def check_publish(self, manifest: RevisionManifest) -> Any: ...
+
+
 class ProgramPublishService:
     """Manages Program drafts, immutable non-secret RevisionManifests, drift, and republish."""
 
@@ -59,11 +66,13 @@ class ProgramPublishService:
         resource_store: ResourceStore,
         *,
         mediation_gate: MediationGate | None = None,
+        policy_hook: PublishPolicyHook | None = None,
     ) -> None:
         self._catalog = catalog
         self._programs = program_store
         self._resources = resource_store
         self._mediation_gate = mediation_gate or MediationGate()
+        self._policy_hook = policy_hook
 
     async def create_draft(
         self,
@@ -206,13 +215,14 @@ class ProgramPublishService:
         )
 
         edges = extract_ref_edges(effective_cfg, desc.ref_fields)
+        op_visited: set[UUID] = set()
         await collect_resource_closure(
             self._catalog,
             self._resources,
             [(e.target_id, e.required_port) for e in edges],
             owner_id=owner_id,
             collector=collector,
-            visited=set(),
+            visited=op_visited,
         )
         collector.op_bindings.append(
             PinnedOperationBinding(
@@ -227,7 +237,7 @@ class ProgramPublishService:
                 adapter_key=adapter_key,
                 required_host_ports=shape.required_host_ports,
                 placement_profile=binding.placement_profile,
-                resource_refs=tuple(sorted({e.target_id for e in edges}, key=str)),
+                resource_refs=tuple(sorted(op_visited, key=str)),
             )
         )
 
@@ -358,6 +368,8 @@ class ProgramPublishService:
             resource_closure=sorted_resources,
             content_digest=digest,
         )
+        if self._policy_hook is not None:
+            self._policy_hook.check_publish(manifest)
         manifest_dict = manifest.model_dump(mode="json")
         if "$ref:" in str(manifest_dict):
             raise RevisionDriftError("Legacy $ref: token is forbidden in RevisionManifest")

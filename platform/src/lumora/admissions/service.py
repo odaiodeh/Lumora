@@ -23,7 +23,11 @@ from lumora.admissions.models import (
     derive_execution_id,
     extract_connection_requirement,
 )
-from lumora.admissions.ports import AdmissionStore, ProgramExecutionAuthorizer
+from lumora.admissions.ports import (
+    AdmissionPolicyHook,
+    AdmissionStore,
+    ProgramExecutionAuthorizer,
+)
 from lumora.admissions.validation import load_and_verify_revision_closure
 from lumora.budgets.ports import BudgetLedger
 from lumora.catalog import Catalog
@@ -60,6 +64,8 @@ class AdmitExecution:
         budget_ledger: BudgetLedger | None = None,
         work_budgets: WorkBudgetRepository | None = None,
         authorizer: ProgramExecutionAuthorizer | None = None,
+        policy_hook: AdmissionPolicyHook | None = None,
+        allow_remote_connections: bool = False,
         clock_ms: Callable[[], int] | None = None,
     ) -> None:
         self._catalog = catalog
@@ -71,6 +77,8 @@ class AdmitExecution:
         self._budgets = budget_ledger
         self._work_budgets = work_budgets
         self._authorizer = authorizer
+        self._policy_hook = policy_hook
+        self._allow_remote_connections = allow_remote_connections
         self._clock_ms = clock_ms or _default_clock_ms
 
     async def admit(self, request: AdmitExecutionRequest) -> AdmissionRecord:
@@ -99,6 +107,15 @@ class AdmitExecution:
             resource_store=self._resources,
             authorizer=self._authorizer,
         )
+        policy_snapshot_digest: str | None = None
+        if self._policy_hook is not None:
+            self._policy_hook.check_admission(
+                request=request,
+                manifest=closure.manifest,
+                operations=closure.all_operations,
+                resources=closure.all_resources,
+            )
+            policy_snapshot_digest = self._policy_hook.policy_snapshot_digest()
         grants = await self._resolve_and_pin_grants(request, closure.all_resources, program_owner)
 
         execution_id = derive_execution_id(request)
@@ -125,6 +142,7 @@ class AdmitExecution:
             operations=closure.all_operations,
             grants=grants,
             budget_chain=planned_chain,
+            policy_snapshot_digest=policy_snapshot_digest,
         )
         record = build_admission_record(
             request=request,
@@ -300,9 +318,9 @@ class AdmitExecution:
             if extracted is None:
                 continue
             req, resource_conn_id = extracted
-            if request.remote_execution:
+            if request.remote_execution and not self._allow_remote_connections:
                 raise RemoteConnectionPolicyDeniedError(
-                    "Remote Connection use is policy-denied until M6 Zero-Vault AttemptGateway"
+                    "Remote Connection use requires Zero-Vault AttemptGateway & Egress Auth Proxy"
                 )
             if self._connections is None:
                 raise AdmissionDeniedError(

@@ -16,7 +16,11 @@ from lumora.admissions.models import (
     extract_connection_requirement,
     verify_admission_record_integrity,
 )
-from lumora.admissions.ports import AdmissionStore, ProgramExecutionAuthorizer
+from lumora.admissions.ports import (
+    AdmissionPolicyHook,
+    AdmissionStore,
+    ProgramExecutionAuthorizer,
+)
 from lumora.admissions.runner import AdmittedExecutionResult, AdmittedExecutionRunner
 from lumora.admissions.service import AdmitExecution
 
@@ -25,6 +29,7 @@ __all__ = [
     "AdmissionDeniedError",
     "AdmissionError",
     "AdmissionNotFoundError",
+    "AdmissionPolicyHook",
     "AdmissionRecord",
     "AdmissionStore",
     "AdmissionValidationError",

@@ -16,7 +16,9 @@ FORBIDDEN_MODULE_PREFIXES = (
     "lumora.elements",
     "lumora.services.connections",
     "lumora.services.access.admission",
+    "lumora.services.access.adapters.mongo.workflow_consents",
     "lumora.services.scheduling.admission",
+    "lumora.executions.domain.consent",
     "lumora.executions.events",
     "lumora.executions.adapters.mongo.event_sources",
     "runengine.programs.graph",
@@ -51,6 +53,8 @@ FORBIDDEN_SYMBOLS = frozenset(
         "ConfiguredInterface",
         "AuthHandle",
         "WorkflowAccessService",
+        "WorkflowConsent",
+        "MongoWorkflowConsents",
         "MongoConfigurationSecrets",
         "RedisApprovalGate",
         "RedisInteractionStore",
@@ -161,6 +165,7 @@ V4_STRICT_TEST_ROOTS = (
     "integration/budgets",
     "integration/admissions",
     "integration/policy",
+    "integration/executions",
 )
 V4_PURE_UNIT_TEST_SUITES = (
     "sdk",
@@ -173,6 +178,7 @@ V4_PURE_UNIT_TEST_SUITES = (
     "budgets",
     "admissions",
     "policy",
+    "executions",
 )
 LEGACY_REGRESSION_DUMP_FILES = frozenset(
     {
@@ -710,3 +716,45 @@ def test_v4_no_dead_modules_or_unused_private_symbols():
     assert not violations, "Dead modules or unused private symbols detected:\n" + "\n".join(
         f"  {item}" for item in violations
     )
+
+
+def test_zero_vault_receiver_and_m6_delete_gate_invariants():
+    """Enforce ADR-0002 S-05 Zero-Vault receiver isolation and M6 Delete Gate permanency."""
+    receiver_path = SOURCE_ROOT / "lumora/bootstrap/receiver.py"
+    assert receiver_path.exists(), "Zero-Vault receiver module is missing"
+    tree = ast.parse(receiver_path.read_text(), filename=str(receiver_path))
+    blocked_roots = frozenset({"pymongo", "redis", "cryptography"})
+    for node in ast.walk(tree):
+        mods: list[str] = []
+        if isinstance(node, ast.Import):
+            mods = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            mods = [node.module]
+        for mod in mods:
+            assert mod.split(".")[0] not in blocked_roots, (
+                f"Zero-Vault receiver.py imports forbidden vault/DB SDK {mod!r}"
+            )
+
+    from lumora.bootstrap.receiver import ZeroVaultReceiverSettings
+
+    forbidden_fields = {
+        "mongo_uri",
+        "mongo_database",
+        "redis_url",
+        "redis_uri",
+        "credential_encryption_key",
+        "attempt_token_signing_key",
+        "secret_key",
+    }
+    actual_fields = set(ZeroVaultReceiverSettings.model_fields.keys())
+    assert not (actual_fields & forbidden_fields), (
+        f"ZeroVaultReceiverSettings exposes forbidden vault fields: "
+        f"{sorted(actual_fields & forbidden_fields)}"
+    )
+    assert not (REPO_ROOT / "integrations/run-engine-private-receiver-delivery-request.md").exists()
+    assert not (
+        SOURCE_ROOT / "lumora/services/access/adapters/mongo/workflow_consents.py"
+    ).exists()
+    assert not (SOURCE_ROOT / "lumora/executions/domain/consent.py").exists()
+    assert json.loads(BASELINE_PATH.read_text()) == {}
+    assert LEGACY_DSM_ALLOWLIST == frozenset()

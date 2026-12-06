@@ -8,10 +8,16 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request
 
 from lumora.admissions import AdmitExecution, AdmittedExecutionRunner
+from lumora.admissions.subscriptions import SubscriptionService, SubscriptionTriggerRunner
 from lumora.api.verification_auth import EvidenceAuthenticator
 from lumora.budgets import BudgetLedger
 from lumora.catalog import Catalog
 from lumora.connections import ConnectionService, CredentialBroker, OAuthAppRegistry
+from lumora.executions.gateway import AttemptGateway
+from lumora.executions.gateway.adapters import ArtifactWorkflowCredentialAdapter
+from lumora.executions.gateway.adapters.dispatcher import ZeroVaultExecutionDispatcher
+from lumora.executions.gateway.adapters.run_engine_envelope import LumoraAttemptEnvelopeProvider
+from lumora.policy import AdmissionPolicy
 from lumora.programs.occurrences import OccurrenceCursorPage
 from lumora.programs.revisions.publisher import ProgramPublishService
 from lumora.programs.store import ProgramStore
@@ -52,11 +58,19 @@ class HttpServices:
     budget_operator_access: AdministratorAccess | None = None
     admissions: AdmitExecution | None = None
     execution_runner: AdmittedExecutionRunner | None = None
+    subscriptions: SubscriptionService | None = None
+    subscription_runner: SubscriptionTriggerRunner | None = None
+    policy: AdmissionPolicy | None = None
+    attempt_gateway: AttemptGateway | None = None
+    envelope_provider: LumoraAttemptEnvelopeProvider | None = None
+    remote_dispatcher: ZeroVaultExecutionDispatcher | None = None
     host_ports: Mapping[str, object] | None = None
     share_notifications: ShareNotifications | None = None
     artifacts: ArtifactService | None = None
     artifact_access: ArtifactAccessService | None = None
-    artifact_workflow_access: ArtifactWorkflowAccessService | None = None
+    artifact_workflow_access: (
+        ArtifactWorkflowAccessService | ArtifactWorkflowCredentialAdapter | None
+    ) = None
     verifications: VerificationService | None = None
     authenticate_verifier: EvidenceAuthenticator | None = None
     verification_access: VerificationAccessService | None = None

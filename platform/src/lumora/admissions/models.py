@@ -115,6 +115,7 @@ class AdmitExecutionRequest(SdkModel):
     budget_spec: ExecutionBudgetSpec | None = None
     work_limits: WorkLimits | None = None
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
+    input_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     connection_overrides: dict[UUID, UUID] = Field(default_factory=dict)
     workflow_now_epoch_ms: StrictInt | None = Field(default=None, ge=0)
 
@@ -168,6 +169,7 @@ def build_policy_digest(
     operations: tuple[PinnedOperationBinding, ...],
     grants: tuple[PinnedConnectionGrant, ...],
     budget_chain: BudgetScopeChain | None,
+    policy_snapshot_digest: str | None = None,
 ) -> str:
     """Compute canonical SHA-256 digest of evaluated admission policy & placement constraints."""
     policy_doc: dict[str, JsonValue] = {
@@ -196,6 +198,8 @@ def build_policy_digest(
         ],
         "budget": budget_chain.model_dump(mode="json") if budget_chain is not None else None,
     }
+    if policy_snapshot_digest is not None:
+        policy_doc["policy_snapshot_digest"] = policy_snapshot_digest
     return compute_policy_digest(policy_doc)
 
 

@@ -1,8 +1,8 @@
 # Request RE-09: Generic Ephemeral Out-of-Band `attempt_envelope` Delivery
 
-- **Status:** Specified (target: Lumora **M6** — pending implementation in companion `run-engine`)
-- **Inspected Run Engine Baseline:** `60393440efd3876cd6c81e0b013e8bf6d9167659`
-- **Supersedes:** [run-engine-private-receiver-delivery-request.md](run-engine-private-receiver-delivery-request.md)
+- **Status:** Implemented in `run-engine` `f9dbca150c3dab3e4054ca56a6c242e7dbbf0f99` and consumed by Lumora **M6** (`LumoraAttemptEnvelopeProvider` + Zero-Vault `receiver.py`)
+- **Verified Run Engine Baseline:** `f9dbca150c3dab3e4054ca56a6c242e7dbbf0f99`
+- **Supersedes:** Removed legacy `run-engine-private-receiver-delivery-request.md` (deleted at M6 Zero-Vault Delete Gate)
 - **Normative Authority:** [ADR-0001 (`K-11`)](../docs/architecture/adr/0001-v4-program-model-and-runtime.md) & [ADR-0002 (`S-05`)](../docs/architecture/adr/0002-trust-connections-and-zero-vault.md)
 
 ---

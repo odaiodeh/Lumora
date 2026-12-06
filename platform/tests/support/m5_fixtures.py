@@ -361,7 +361,9 @@ class StaticAuthorizer:
         principal_id: str,
         program_id: UUID,
         program_owner_id: str,
+        program_revision: int | None = None,
     ) -> bool:
+        del program_owner_id, program_revision
         return (tenant_id, principal_id, program_id) in self.allowed
 
 

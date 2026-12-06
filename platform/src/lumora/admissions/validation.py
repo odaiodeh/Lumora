@@ -170,6 +170,7 @@ async def load_and_verify_revision_closure(
                 principal_id=request.principal_id,
                 program_id=request.program_id,
                 program_owner_id=rev.owner_id,
+                program_revision=request.program_revision,
             )
             if authorizer is not None
             else False

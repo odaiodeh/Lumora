@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictInt
 
 from lumora.admissions import (
     AdmissionConflictError,
@@ -46,7 +46,20 @@ from lumora.connections import (
     RemoteConnectionPolicyDeniedError,
 )
 from lumora.executions.domain.budgets import WorkLimits
+from lumora.executions.gateway import (
+    AttemptGateway,
+    GatewayAccessDeniedError,
+    GatewayConflictError,
+    GatewayPolicyDeniedError,
+    GatewayValidationError,
+)
+from lumora.executions.gateway.adapters.dispatcher import (
+    RemoteDispatchResult,
+    ZeroVaultExecutionDispatcher,
+)
 from lumora.operations import ExecutionPlacement
+from lumora.policy import PolicyDeniedError
+from lumora.sdk import ApprovalDecision
 from lumora.services.identity.domain import Identity
 
 DEFAULT_TENANT_ID = "default"
@@ -78,6 +91,29 @@ class ReconcileBudgetHoldRequest(BaseModel):
     audit_reason: str = Field(min_length=1)
 
 
+class ResolveApprovalHttpRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approved: bool
+    reason: str = ""
+
+
+class ResolveApprovalHttpResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    execution_id: str
+    approval_id: str
+    decision: ApprovalDecision
+
+
+class ExecuteRemoteOperationHttpRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    call_key: str | None = Field(default=None, min_length=1)
+    attempt: int = Field(default=1, strict=True, ge=1)
+    slot_path: str | None = None
+    operation_key: str | None = None
+    input_data: dict[str, JsonValue] = Field(default_factory=dict)
+    reserved_microusd: StrictInt | None = Field(default=None, ge=0)
+
+
 def _owner_key(caller: Identity) -> str:
     return f"{caller.type.value}:{caller.id}"
 
@@ -93,6 +129,9 @@ def _translate_error(exc: Exception) -> HTTPException:
             AdmissionDeniedError,
             ConnectionAccessError,
             RemoteConnectionPolicyDeniedError,
+            PolicyDeniedError,
+            GatewayAccessDeniedError,
+            GatewayPolicyDeniedError,
         ),
     ):
         return HTTPException(status_code=403, detail=str(exc))
@@ -103,6 +142,7 @@ def _translate_error(exc: Exception) -> HTTPException:
             BudgetConflictError,
             ConnectionNeedsReauthError,
             ConnectionGrantMismatchError,
+            GatewayConflictError,
         ),
     ):
         return HTTPException(status_code=409, detail=str(exc))
@@ -115,6 +155,7 @@ def _translate_error(exc: Exception) -> HTTPException:
             BudgetValidationError,
             ConnectionScopeError,
             ConnectionValidationError,
+            GatewayValidationError,
             ValueError,
         ),
     ):
@@ -136,6 +177,24 @@ def _require_budget_ledger(
     if services.budget_ledger is None:
         raise HTTPException(status_code=503, detail="BudgetLedger is not configured")
     return services.budget_ledger
+
+
+def _require_gateway(
+    services: Annotated[HttpServices, Depends(get_services)],
+) -> AttemptGateway:
+    if services.attempt_gateway is None:
+        raise HTTPException(status_code=503, detail="AttemptGateway is not configured")
+    return services.attempt_gateway
+
+
+def _require_remote_dispatcher(
+    services: Annotated[HttpServices, Depends(get_services)],
+) -> ZeroVaultExecutionDispatcher:
+    if services.remote_dispatcher is None:
+        raise HTTPException(
+            status_code=503, detail="ZeroVaultExecutionDispatcher is not configured"
+        )
+    return services.remote_dispatcher
 
 
 async def _require_budget_operator(
@@ -195,6 +254,68 @@ async def get_admission(
     try:
         return await admissions.get_record(
             execution_id, tenant_id=DEFAULT_TENANT_ID, principal_id=_owner_key(caller)
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from None
+
+
+@router.post(
+    "/{execution_id}/approvals/{approval_id}/resolve",
+    response_model=ResolveApprovalHttpResponse,
+)
+async def resolve_execution_approval(
+    execution_id: str,
+    approval_id: str,
+    body: ResolveApprovalHttpRequest,
+    caller: Caller,
+    response: Response,
+    admissions: Annotated[AdmitExecution, Depends(_require_admissions)],
+    gateway: Annotated[AttemptGateway, Depends(_require_gateway)],
+) -> ResolveApprovalHttpResponse:
+    """Resolve an active Zero-Vault attempt approval and push ApprovalFrame on its downlink."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        await admissions.get_record(
+            execution_id, tenant_id=DEFAULT_TENANT_ID, principal_id=_owner_key(caller)
+        )
+        decision = ApprovalDecision(
+            approved=body.approved,
+            actor_id=_owner_key(caller),
+            reason=body.reason,
+        )
+        updated = await gateway.resolve_approval_for_execution(execution_id, approval_id, decision)
+        return ResolveApprovalHttpResponse(
+            execution_id=execution_id,
+            approval_id=updated.approval_id,
+            decision=updated.decision or decision,
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from None
+
+
+@router.post("/{execution_id}/execute-remote", response_model=RemoteDispatchResult)
+async def execute_admitted_remote(
+    execution_id: str,
+    body: ExecuteRemoteOperationHttpRequest,
+    caller: Caller,
+    response: Response,
+    admissions: Annotated[AdmitExecution, Depends(_require_admissions)],
+    dispatcher: Annotated[ZeroVaultExecutionDispatcher, Depends(_require_remote_dispatcher)],
+) -> RemoteDispatchResult:
+    """Dispatch an admitted operation through Run Engine RE-09 out-of-band attempt_envelope."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        await admissions.get_record(
+            execution_id, tenant_id=DEFAULT_TENANT_ID, principal_id=_owner_key(caller)
+        )
+        return await dispatcher.execute_admitted_operation(
+            execution_id=execution_id,
+            call_key=body.call_key,
+            attempt=body.attempt,
+            slot_path=body.slot_path,
+            operation_key=body.operation_key,
+            input_data=body.input_data,
+            reserved_microusd=body.reserved_microusd,
         )
     except Exception as exc:
         raise _translate_error(exc) from None

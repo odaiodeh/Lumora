@@ -7,11 +7,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from lumora.admissions import AdmitExecution
+from lumora.admissions.subscriptions import SubscriptionService, SubscriptionTriggerRunner
 from lumora.api.administration import router as administration_router
 from lumora.api.admissions import budgets_router
 from lumora.api.admissions import router as admissions_router
 from lumora.api.artifact_access import router as artifact_access_router
 from lumora.api.artifacts import router as artifacts_router
+from lumora.api.attempt_gateway import router as attempt_gateway_router
 from lumora.api.callables import router as callables_router
 from lumora.api.check_runs import router as check_runs_router
 from lumora.api.connections import router as connections_router
@@ -22,12 +24,16 @@ from lumora.api.reporting import router as reporting_router
 from lumora.api.resources import router as resources_router
 from lumora.api.reviews import router as reviews_router
 from lumora.api.shares import router as shares_router
+from lumora.api.subscriptions import router as subscriptions_router
 from lumora.api.verification_access import router as verification_access_router
 from lumora.api.verification_auth import EvidenceAuthenticator
 from lumora.api.verifications import router as verifications_router
 from lumora.budgets import BudgetLedger
 from lumora.catalog import Catalog
 from lumora.connections import ConnectionService, CredentialBroker, OAuthAppRegistry
+from lumora.executions.gateway import AttemptGateway
+from lumora.executions.gateway.adapters.dispatcher import ZeroVaultExecutionDispatcher
+from lumora.executions.gateway.adapters.run_engine_envelope import LumoraAttemptEnvelopeProvider
 from lumora.executions.ports import (
     ExecutionError,
     ExecutionLocationUnavailable,
@@ -35,6 +41,7 @@ from lumora.executions.ports import (
     ExecutionRequestConflict,
     SubmissionUnconfirmed,
 )
+from lumora.policy import AdmissionPolicy
 from lumora.programs.revisions.publisher import ProgramPublishService
 from lumora.programs.store import ProgramStore
 from lumora.resources.library import ResourceLibraryService
@@ -84,9 +91,16 @@ def create_app(
     budget_ledger: BudgetLedger | None = None,
     budget_operator_access: AdministratorAccess | None = None,
     admissions: AdmitExecution | None = None,
+    subscriptions: SubscriptionService | None = None,
+    subscription_runner: SubscriptionTriggerRunner | None = None,
+    policy: AdmissionPolicy | None = None,
+    attempt_gateway: AttemptGateway | None = None,
+    envelope_provider: LumoraAttemptEnvelopeProvider | None = None,
+    remote_dispatcher: ZeroVaultExecutionDispatcher | None = None,
     host_ports: Mapping[str, object] | None = None,
     artifacts=None,
     artifact_access=None,
+    artifact_workflow_access=None,
     verifications=None,
     authenticate_verifier: EvidenceAuthenticator | None = None,
     verification_access=None,
@@ -113,9 +127,16 @@ def create_app(
             budget_ledger,
             budget_operator_access,
             admissions,
+            subscriptions,
+            subscription_runner,
+            policy,
+            attempt_gateway,
+            envelope_provider,
+            remote_dispatcher,
             host_ports,
             artifacts,
             artifact_access,
+            artifact_workflow_access,
             verifications,
             authenticate_verifier,
             verification_access,
@@ -158,9 +179,16 @@ def create_app(
             budget_ledger=budget_ledger,
             budget_operator_access=budget_operator_access,
             admissions=admissions,
+            subscriptions=subscriptions,
+            subscription_runner=subscription_runner,
+            policy=policy,
+            attempt_gateway=attempt_gateway,
+            envelope_provider=envelope_provider,
+            remote_dispatcher=remote_dispatcher,
             host_ports=host_ports,
             artifacts=artifacts,
             artifact_access=artifact_access,
+            artifact_workflow_access=artifact_workflow_access,
             verifications=verifications,
             authenticate_verifier=authenticate_verifier,
             verification_access=verification_access,
@@ -176,6 +204,8 @@ def create_app(
     app.include_router(connections_router)
     app.include_router(admissions_router)
     app.include_router(budgets_router)
+    app.include_router(subscriptions_router)
+    app.include_router(attempt_gateway_router)
     app.include_router(artifacts_router)
     app.include_router(artifact_access_router)
     app.include_router(verifications_router)

@@ -84,10 +84,9 @@ process receivers, frozen human approval, invalid scopes and terminal collection
 The production TypeScript manual/Session clients run through the `workflow_access`
 cases in `integration/ui/test_editor_client.py --ui-clients`. The older review/
 verification API fixtures deliberately pre-issue access for purpose-specific
-scenarios; they do not prove automatic admission. Recurring consent shares
-`support/workflow_consents.py` for memory/Mongo contracts; application cases check
-expiry, revocation, superseded definitions, lost acknowledgement and original actor
-binding. `deployment/test_scheduled_workflow_access.py` uses actual Temporal
+scenarios; they do not prove automatic admission. Recurring trigger admission
+now uses DP8 `Subscription` records (`admissions/test_subscriptions.py` and
+`integration/admissions/test_subscriptions_mongo_and_api.py`). `deployment/test_scheduled_workflow_access.py` uses actual Temporal
 thread/process receivers, worker restart during review, replay, managed cleanup
 and a denied direct native tick after revocation. Production schedule clients use
 the `schedule_consent` case in the UI client suite. Multi-purpose partial admission

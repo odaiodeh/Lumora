@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from lumora.api.dependencies import HttpServices, authenticated, get_services
 from lumora.catalog import ShapeRuleError, UnknownDescriptorError
 from lumora.operations import MediationContainmentError
+from lumora.policy import PolicyDeniedError
 from lumora.programs.errors import (
     ProgramAccessError,
     ProgramNotFoundError,
@@ -51,7 +52,7 @@ def _owner_key(caller: Identity) -> str:
 def _translate_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (ProgramNotFoundError, RevisionNotFoundError)):
         return HTTPException(status_code=404, detail=str(exc))
-    if isinstance(exc, (ProgramAccessError, MediationContainmentError)):
+    if isinstance(exc, (ProgramAccessError, MediationContainmentError, PolicyDeniedError)):
         return HTTPException(status_code=403, detail=str(exc))
     if isinstance(exc, ProgramVersionConflictError):
         return HTTPException(status_code=409, detail=str(exc))

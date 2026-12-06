@@ -35,7 +35,7 @@ without importing `runengine.programs.graph`. See [development setup](../docs/pr
 | RE-06 | Conditional selected paths rejoin correctly | Implemented by committed ACTIVE joins, including pending frontier and loop/checkpoint handling. |
 | RE-07 | Explicit unknown-label failure | Fixed by `6039344`: validate the entire selection before scheduling, fail with `UNKNOWN_CONDITION_LABEL`, and omit returned values from diagnostics/condition events. Legacy IGNORE remains supported. |
 | RE-08 | Unresolved-join completion diagnostics | ACTIVE traversal now fails when retained dependencies cannot progress. Strict labels are supplied separately by RE-07; intentional termination need not execute the declared exit. |
-| **RE-09** | [Ephemeral out-of-band `attempt_envelope` delivery](run-engine-attempt-envelope-request.md) | **Implemented in `f9dbca1` (consumed in M6).** Supersedes `run-engine-private-receiver-delivery-request.md`. Dispatcher-only `AttemptEnvelopeProvider` with `AttemptOrigin`; K8s suspended-Job -> OwnerRef 0400 Secret -> resume + orphan GC; framed stdin prelude for Process/OpenShell/Pod exec. |
+| **RE-09** | [Ephemeral out-of-band `attempt_envelope` delivery](run-engine-attempt-envelope-request.md) | **Implemented in `f9dbca1` (consumed in M6).** Supersedes the deleted v3 private-receiver-delivery request. Dispatcher-only `AttemptEnvelopeProvider` with `AttemptOrigin`; K8s suspended-Job -> OwnerRef 0400 Secret -> resume + orphan GC; framed stdin prelude for Process/OpenShell/Pod exec. |
 | **RE-10** | [Per-invocation `max_attempts` & fail-closed `DispatchPhase`](run-engine-invocation-retry-descriptor-request.md) | **Implemented in `f9dbca1` (consumed in M3).** Per-invocation `max_attempts`, `start_to_close_timeout`, `schedule_to_start_timeout` propagated to Local and Temporal + 3-state `DispatchPhase = PRE_DISPATCH \| DISPATCHED \| UNKNOWN` (default `UNKNOWN`). |
 
 ### v4-Final Lumora <-> Run Engine Seam Boundary
@@ -181,9 +181,7 @@ resolution, review schemas, agent behavior and application condition semantics.
 
 ## Environment file-I/O investigation
 
-The [private receiver delivery request](run-engine-private-receiver-delivery-request.md)
-describes the distinct trusted invocation identity and out-of-band setup capability
-needed for automatic per-root workflow credentials on isolated receivers.
+The superseded v3 private receiver delivery request was deleted at the M6 Zero-Vault Delete Gate in favor of **RE-09** (`attempt_envelope`) + `AttemptGateway` (`ADR-0002`).
 
 The [scoped file transfer proposal](run-engine-environment-file-io-request.md)
 records the checked environment ports and a possible out-of-band contract for

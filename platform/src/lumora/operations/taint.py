@@ -26,6 +26,10 @@ class TaintRedactor:
         for item in secrets:
             self.register(item)
 
+    def clear(self) -> None:
+        """Drop all tracked plaintext secrets from memory on attempt teardown (S-06)."""
+        self._secrets.clear()
+
     @property
     def secret_count(self) -> int:
         return len(self._secrets)

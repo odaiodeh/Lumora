@@ -76,6 +76,8 @@ class PlatformSettings(WorkflowAccessSettings):
         default=SecretStr(""),
         validation_alias=AliasChoices("LUMORA_SECRET_KEY", "SECRET_KEY"),
     )
+    attempt_token_signing_key: SecretStr = SecretStr("")
+    attempt_gateway_url: str = "http://127.0.0.1:8000"
     identity_url: str = "http://localhost:13456"
     internal_auth_token: SecretStr = SecretStr("")
     development_user: str = ""
@@ -91,6 +93,7 @@ class PlatformSettings(WorkflowAccessSettings):
     allow_private_egress: bool = False
     work_limits: WorkLimits | None = None
     event_sources_enabled: bool = False
+    cron_poll_interval_seconds: float = Field(default=0.0, ge=0.0, le=3600.0)
     http_timeout: float = Field(default=10, gt=0)
     frontend_url: str = "http://localhost:5000"
     library: bool = False

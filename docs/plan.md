@@ -7,19 +7,17 @@ is superseded; zero work targets legacy Program v13.
 ## Cutover Discipline
 
 1. **Clean-slate v4 on `main`:** Legacy v3 Python layers were purged (`v3-reference`
-   git tag preserved); `M6 -> M8` builds cleanly on v4.
+   git tag preserved); `M7 -> M8` builds cleanly on v4.
 2. **Zero-ratchet invariant:** `platform/tests/architecture/test_v4_invariants.py`
    enforces `v4_ratchet_baseline.json == {}` (`0`) and `LEGACY_DSM_ALLOWLIST == 0`.
 3. **Behavioral parity:** Cover C5/C6/C7, file/Git completion, exact-subject Human
-   Review, and ADLC journeys with fresh v4 tests as `M6 -> M8` land.
+   Review, and ADLC journeys with fresh v4 tests as `M7 -> M8` land.
 
 ```text
-  [DONE] M0 -> M1 -> M2 -> M3 -> M4 -> M5 (DP7 Auth+Budgets) ──▶ [NEXT] M6 (Zero-Vault+RE09)
-                                                                              │
-  M8 (Remote+Release) ◀────────────────── M7 (1:1 Product UI) ◀───────────────┘
+  [DONE] M0..M6 (DP1..DP9 + RE-09/RE-10) ──▶ [NEXT] M7 (1:1 Product UI) ──▶ M8 (Remote+Release)
 ```
 
-## Completed Milestones (`M0 -> M5`)
+## Completed Milestones (`M0 -> M6`)
 
 - **`M0` — Freeze & Hygiene:** Frozen `ADR-0001..0003`, renamed `services/connections`
   -> `infrastructure/clients`, seeded `test_v4_invariants.py` ratchet & RE-09/RE-10 specs.
@@ -41,39 +39,36 @@ is superseded; zero work targets legacy Program v13.
   ([evidence](evidence/2026-12-06-m3-m4-operations-programs.md)).
 - **`M5` — Admission, `My Connections` & `ExecutionBudget` (`DP7`):** Uncoupled
   `lumora/connections/` (`OAuthAppRegistry`, `My Connections`, `CredentialBroker` with Redis
-  single-flight + atomic `pending_refresh` + CAS fencing + `NEEDS_REAUTH`, Jira 3LO
-  `OWNER`/`CALLER`, remote-denied until M6), `lumora/budgets/` (exact micro-USD `BudgetLedger`,
-  monotonic chains, 3-phase Reserve/Top-Up/Settle, `OUTCOME_UNKNOWN` holds, `FAIL_FAST`/`GRACEFUL`,
-  workflow-time deadlines), `lumora/admissions/` (`AdmitExecution`, tamper-evident
-  `AdmissionRecord`, `AdmittedExecutionRunner`), `/api/{connections,admissions,budgets}`, and
-  M5 Delete Gate (`services/access/admission.py` & `consent.py` deleted). Verified with real
-  Mongo/Redis/ASGI tests and 2-pass Astra 6.2 High review & remediation
+  single-flight + CAS fencing, Jira 3LO `OWNER`/`CALLER`), `lumora/budgets/` (exact micro-USD
+  `BudgetLedger`, monotonic chains, 3-phase Reserve/Top-Up/Settle, `OUTCOME_UNKNOWN` holds,
+  workflow-time deadlines), `lumora/admissions/` (`AdmitExecution`, `AdmissionRecord`),
+  `/api/{connections,admissions,budgets}`, and M5 Delete Gate
   ([evidence](evidence/2026-12-06-m5-admission-connections-budgets.md)).
+- **`M6` — Ingress, Policy & Zero-Vault (`DP8 -> DP9` + `RE-09`, ZERO-VAULT DELETE GATE):**
+  `lumora/admissions/subscriptions/` (cron/webhook/stream `Subscription`, owner-scoped `svc:*`
+  + revision-pinned delegation, HMAC `event_id` binding, `SubscriptionTriggerRunner`,
+  `/api/subscriptions`), `lumora/policy/` (`AdmissionPolicy`, `PolicyPresets`, Ed25519 Tier-2
+  zero-import loader), `lumora/executions/gateway/` (deadline-clamped occurrence-scoped
+  `AttemptToken`, durable `MongoAttemptStateStore` with gap-free `ControlEnvelope` downlink &
+  cross-instance sealed taints, fail-closed `EgressAuthProxy`, `ZeroVaultExecutionDispatcher` +
+  `ZeroVaultProcessExecutor` over RE-09 framed stdin, `ArtifactWorkflowCredentialAdapter`),
+  Zero-Vault `bootstrap/receiver.py` (pre-exec auth, monotonic deadline, Tier-2 sandbox),
+  and Zero-Vault Delete Gate. Verified with real Mongo/Redis/ASGI/RE-09/Temporal tests and
+  2-pass Astra 6.2 High review & remediation
+  ([evidence](evidence/2026-12-06-m6-ingress-policy-zero-vault.md)).
 
-## Active Step: `M6` — Ingress, Policy & Zero-Vault (`DP8 -> DP9` + Run Engine `RE-09`)
+## Active Step: `M7` — 1:1 Product UI Cutover
 
-- **Build:** Consume **RE-09** (`attempt_envelope` already landed in `run-engine`
-  `f9dbca1`). Build `admissions/subscriptions/`, `policy/` (`AdmissionPolicy`,
-  `PolicyPresets`, Tier-1/Tier-2 manifest loader), `executions/gateway/`
-  (`AttemptToken`, `AttemptGateway` cursor-resumable `ControlEnvelope` stream,
-  taint redaction, Egress Auth Proxy), Zero-Vault `receiver.py`.
-- **ZERO-VAULT DELETE GATE:** Remove receiver `mongo_uri`/`redis_uri`/vault keys,
-  `MongoConfigurationSecrets`, `RedisApprovalGate`, `RedisInteractionStore`,
-  `FileWorkflowCredentials`, duplicate schedule/event admission, and
-  `integrations/run-engine-private-receiver-delivery-request.md`.
-- **Verify:** Canary secret absent from Temporal, logs, pod YAML, outputs &
-  errors; bad `AttemptToken` rejected; Tier-2 zero Control-Plane import.
+- **Build:** 4-tab Library (`Programs | Operations | Resources | My Connections`),
+  `Executions`, `Reviews`, `Triggers`; schema pickers; `CallStep` + local
+  route canvas; `.probe()`; OAuth 3LO Connect; drift/republish; resumable
+  overlays & budget meters (**C8 UI**).
+- **Delete Gate:** Delete `ConditionalRouteEditor.tsx`, `ElementContracts.tsx`,
+  `ResourceCategory` pickers, legacy `AgentRepository`/`AgenticTemplates`/`ScheduledWorkflows`.
+- **Verify:** `tsc`, `vite build`, API contract checks, full browser E2E journey.
 
-## Remaining Milestones (`M7 -> M8`)
+## Remaining Milestone (`M8`)
 
-- **`M7` — 1:1 Product UI Cutover:**
-  - *Build:* 4-tab Library (`Programs | Operations | Resources | My Connections`),
-    `Executions`, `Reviews`, `Triggers`; schema pickers; `CallStep` + local
-    route canvas; `.probe()`; OAuth 3LO Connect; drift/republish; resumable
-    overlays & budget meters (**C8 UI**).
-  - *Delete Gate:* Delete `ConditionalRouteEditor.tsx`, `ElementContracts.tsx`,
-    `ResourceCategory` pickers, legacy `AgentRepository`/`AgenticTemplates`/`ScheduledWorkflows`.
-  - *Verify:* `tsc`, `vite build`, API contract checks, full browser E2E journey.
 - **`M8` — Remote Matrix & Release Acceptance (**C9 + C10**):**
   - *Build & Verify:* Rebuild matched Control Plane, Temporal worker, and
     Zero-Vault K8s/OpenShell images + Helm wiring; pass Local/Temporal x

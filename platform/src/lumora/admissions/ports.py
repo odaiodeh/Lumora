@@ -1,9 +1,14 @@
-"""Narrow persistence and authorization ports for lumora.admissions (DP7c)."""
+"""Narrow persistence, authorization, and downward policy ports for lumora.admissions (DP7c)."""
 
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
-from lumora.admissions.models import AdmissionRecord
+from lumora.admissions.models import AdmissionRecord, AdmitExecutionRequest
+from lumora.programs.revisions.manifest import (
+    PinnedOperationBinding,
+    PinnedResourceRef,
+    RevisionManifest,
+)
 
 
 class AdmissionStore(Protocol):
@@ -34,4 +39,20 @@ class ProgramExecutionAuthorizer(Protocol):
         principal_id: str,
         program_id: UUID,
         program_owner_id: str,
+        program_revision: int | None = None,
     ) -> bool: ...
+
+
+class AdmissionPolicyHook(Protocol):
+    """Downward port allowing DP9 AdmissionPolicy to gate DP7 AdmitExecution (S-01, S-02)."""
+
+    def policy_snapshot_digest(self) -> str: ...
+
+    def check_admission(
+        self,
+        *,
+        request: AdmitExecutionRequest,
+        manifest: RevisionManifest,
+        operations: tuple[PinnedOperationBinding, ...],
+        resources: tuple[PinnedResourceRef, ...],
+    ) -> Any: ...

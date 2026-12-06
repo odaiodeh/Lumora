@@ -115,6 +115,16 @@ def _extract_worker_usage(outcome: InvocationOutcome) -> tuple[JsonValue, int, i
     if isinstance(value, Mapping) and isinstance(value.get("_lumora_budget_usage"), Mapping):
         usage_map = value["_lumora_budget_usage"]
         value = {k: v for k, v in value.items() if k != "_lumora_budget_usage"}
+    elif isinstance(value, Mapping) and isinstance(value.get("usage"), list):
+        total_cost = 0
+        total_tokens = 0
+        for item in value["usage"]:
+            if isinstance(item, Mapping):
+                total_cost += max(0, int(item.get("cost_microusd", 0) or 0))
+                total_tokens += max(0, int(item.get("input_tokens", 0) or 0)) + max(
+                    0, int(item.get("output_tokens", 0) or 0)
+                )
+        return value, total_cost, total_tokens
     else:
         meta = getattr(outcome, "metadata", None)
         if isinstance(meta, Mapping) and isinstance(meta.get("budget_usage"), Mapping):
