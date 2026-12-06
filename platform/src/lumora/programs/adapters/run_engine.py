@@ -2,16 +2,20 @@
 
 import inspect
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, JsonValue, ValidationError
-from runengine.coordination import RunHandle, RunRequest
+from runengine.coordination import RunRequest
 from runengine.coordination.ports import CoordinationOperations
 from runengine.invocation.models import InvocationRequest
 
 from lumora.catalog import Catalog
-from lumora.operations.adapters.run_engine import execute_with_re10_delivery
+from lumora.programs.adapters.run_engine_support import (
+    PinnedChildRevision,
+    PinnedOperationDelivery,
+    TrackedChildHandle,
+    execute_budgeted_re10,
+)
 from lumora.programs.blobs import BlobStore, InMemoryBlobStore
 from lumora.programs.call_support import (
     adapt_slot_input,
@@ -26,6 +30,7 @@ from lumora.programs.errors import (
     format_validation_error,
 )
 from lumora.programs.occurrences import OccurrenceRecorder, StepOccurrenceStatus
+from lumora.programs.ports import ExecutionBudgetHook
 from lumora.sdk import (
     CallBinding,
     ChildExecutionHandle,
@@ -40,76 +45,6 @@ from lumora.sdk import (
 )
 
 type OperationWorkerCallable = Callable[..., Any]
-
-
-@dataclass(frozen=True)
-class PinnedChildRevision:
-    """Owner-verified pinned child revision snapshot passed into RunEngineProgramRuntime."""
-
-    coordinator_key: str
-    config: dict[str, JsonValue]
-    owner_id: str
-
-
-@dataclass(frozen=True)
-class PinnedOperationDelivery:
-    """Frozen delivery metadata captured from RevisionManifest for replay determinism."""
-
-    effects: Effects
-    supports_reconcile: bool = False
-
-
-class _TrackedChildHandle:
-    """ChildExecutionHandle wrapping a Run Engine durable RunHandle with occurrence tracking."""
-
-    def __init__(
-        self,
-        handle: RunHandle,
-        *,
-        runtime: RunEngineProgramRuntime,
-        occ_key: str,
-        call_key: str,
-        adapter: Any,
-    ) -> None:
-        self._handle = handle
-        self._runtime = runtime
-        self._occ_key = occ_key
-        self._call_key = call_key
-        self._adapter = adapter
-
-    @property
-    def execution_id(self) -> str:
-        return self._handle.run_id
-
-    async def result(self) -> Any:
-        try:
-            val = await self._handle.result()
-            await self._runtime.record_child_finish(
-                occurrence_key=self._occ_key,
-                call_key=self._call_key,
-                status=StepOccurrenceStatus.COMPLETED,
-                child_execution_id=self.execution_id,
-            )
-            return adapt_slot_output(self._runtime.catalog, self._adapter, val)
-        except Exception as exc:
-            await self._runtime.record_child_finish(
-                occurrence_key=self._occ_key,
-                call_key=self._call_key,
-                status=StepOccurrenceStatus.FAILED,
-                child_execution_id=self.execution_id,
-                error_message=str(exc)[:512],
-            )
-            raise
-
-    async def cancel(self, *, reason: str = "") -> None:
-        await self._handle.cancel()
-        await self._runtime.record_child_finish(
-            occurrence_key=self._occ_key,
-            call_key=self._call_key,
-            status=StepOccurrenceStatus.CANCELLED,
-            child_execution_id=self.execution_id,
-            error_message=reason[:512] if reason else None,
-        )
 
 
 class RunEngineProgramRuntime:
@@ -127,6 +62,9 @@ class RunEngineProgramRuntime:
         root_execution_id: str | None = None,
         pinned_revisions: Mapping[str, PinnedChildRevision] | None = None,
         pinned_operation_delivery: Mapping[str, PinnedOperationDelivery] | None = None,
+        budget_hook: ExecutionBudgetHook | None = None,
+        admission_id: str | None = None,
+        placement: str = "trusted",
         owner_id: str = "system",
     ) -> None:
         self._ops = operations
@@ -138,6 +76,9 @@ class RunEngineProgramRuntime:
         self._root_execution_id = root_execution_id or operations.run_id
         self._pinned_revisions = dict(pinned_revisions or {})
         self._pinned_delivery = dict(pinned_operation_delivery or {})
+        self._budget_hook = budget_hook
+        self._admission_id = admission_id
+        self._placement = placement
         self._owner_id = owner_id
         self._call_seq = 0
         self._occurrences = OccurrenceRecorder(operations.run_id)
@@ -277,15 +218,16 @@ class RunEngineProgramRuntime:
             else None
         )
         try:
-            result = await execute_with_re10_delivery(
+            result = await execute_budgeted_re10(
                 self._ops,
                 self._operation_worker,
-                invocation_id=f"{self._ops.run_id}:{call_key}",
-                effects=delivery.effects,
+                call_key=call_key,
+                delivery=delivery,
                 retry_policy=binding.retry_policy,
                 reconcile_fn=reconcile_fn,
-                kwargs=worker_kwargs,
-                start_to_close_timeout=options.timeout_seconds if options else None,
+                worker_kwargs=worker_kwargs,
+                requested_timeout=options.timeout_seconds if options else None,
+                budget_hook=self._budget_hook,
             )
         except Exception as exc:
             err_msg = format_validation_error(exc) if isinstance(exc, ValidationError) else str(exc)
@@ -346,11 +288,20 @@ class RunEngineProgramRuntime:
         adapted_in = adapt_slot_input(self._catalog, adapter, to_json_dict(input_data))
 
         occ_key, call_key = self._next_keys(options)
+        budget_chain = getattr(self._budget_hook, "chain", None)
         child_input: dict[str, JsonValue] = {
             "coordinator_key": coord_key,
             "config": coord_cfg,
             "input_data": adapted_in,
             "root_execution_id": self._root_execution_id,
+            "parent_execution_id": self._ops.run_id,
+            "admission_id": self._admission_id,
+            "placement": self._placement,
+            "budget_chain": (
+                budget_chain.model_dump(mode="json")
+                if isinstance(budget_chain, BaseModel)
+                else None
+            ),
             "owner_id": self._owner_id,
             "pinned_revisions": {
                 k: {
@@ -378,7 +329,7 @@ class RunEngineProgramRuntime:
         )
         await self._publish_occurrence_snapshot()
 
-        return _TrackedChildHandle(
+        return TrackedChildHandle(
             handle,
             runtime=self,
             occ_key=occ_key,
@@ -399,6 +350,9 @@ class RunEngineProgramRuntime:
         )
 
     async def sleep(self, seconds: float) -> None:
+        if self._budget_hook is not None:
+            await self._budget_hook.bounded_sleep(seconds, self._ops.sleep)
+            return
         if seconds > 0:
             await self._ops.sleep(seconds)
 

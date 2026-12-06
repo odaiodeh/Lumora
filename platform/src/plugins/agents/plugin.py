@@ -13,6 +13,7 @@ from lumora.sdk import (
     BudgetReport,
     ChatMessage,
     ChatModel,
+    ChatResponse,
     ChatRole,
     ConditionOp,
     ConfigCondition,
@@ -142,6 +143,30 @@ async def _execute_tool_call(
     return json.dumps(result.output)
 
 
+class AgentBudgetExceededError(RuntimeError):
+    """Typed exhaustion signal raised when pre-turn agent funding is denied."""
+
+
+async def _check_turn_budget(ctx: OperationContext, max_tokens: int | None) -> None:
+    remaining = await ctx.budget.remaining_microusd()
+    if remaining is not None and remaining <= 0:
+        tok_est = max(1, int(max_tokens)) if max_tokens is not None and max_tokens > 0 else 1
+        if not await ctx.budget.request_topup(1, additional_tokens=tok_est):
+            raise AgentBudgetExceededError("Agent turn stopped: execution budget exhausted")
+
+
+async def _record_turn_usage(ctx: OperationContext, resp: ChatResponse) -> None:
+    if resp.cost_microusd or resp.input_tokens or resp.output_tokens:
+        await ctx.budget.record_usage(
+            BudgetReport(
+                cost_microusd=resp.cost_microusd,
+                input_tokens=resp.input_tokens,
+                output_tokens=resp.output_tokens,
+                model=resp.model or None,
+            )
+        )
+
+
 async def _run_agent_turns(
     *,
     input_data: AgentInput,
@@ -169,6 +194,7 @@ async def _run_agent_turns(
     last_model = ""
     for turn in range(1, max_turns + 1):
         ctx.cancel.check_cancelled()
+        await _check_turn_budget(ctx, max_tokens)
         resp = await model.complete(
             tuple(messages),
             tools=tool_defs,
@@ -177,15 +203,7 @@ async def _run_agent_turns(
         )
         last_content = resp.content
         last_model = resp.model
-        if resp.input_tokens or resp.output_tokens:
-            await ctx.budget.record_usage(
-                BudgetReport(
-                    cost_microusd=0,
-                    input_tokens=resp.input_tokens,
-                    output_tokens=resp.output_tokens,
-                    model=resp.model or None,
-                )
-            )
+        await _record_turn_usage(ctx, resp)
         await ctx.events.emit(
             AgentTurnEvent(turn=turn, content=resp.content),
             delivery=StreamDelivery.DELTA,

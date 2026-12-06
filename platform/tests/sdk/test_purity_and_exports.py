@@ -18,6 +18,7 @@ EXPECTED_SDK_ALL = frozenset(
         # Auth
         "BearerAuth",
         "ConnectionRequirement",
+        "ConnectionTokenPort",
         "HttpAuth",
         "PrincipalMode",
         # Capabilities

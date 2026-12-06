@@ -44,6 +44,7 @@ from lumora.catalog.validation import validate_catalog_graph
 from lumora.sdk import (
     BearerAuth,
     ChatModel,
+    ConnectionTokenPort,
     ContractAdapter,
     DocumentRetriever,
     EffectiveShape,
@@ -63,7 +64,13 @@ CORE_SDK_PLUGIN = Plugin(
     key="lumora.sdk",
     version="1.0.0",
     ports=(ToolSource, HttpAuth, BearerAuth, ChatModel, DocumentRetriever),
-    host_ports=(HttpClientPool, SshTransport, SubprocessRunner, WorkspaceFiles),
+    host_ports=(
+        HttpClientPool,
+        SshTransport,
+        SubprocessRunner,
+        WorkspaceFiles,
+        ConnectionTokenPort,
+    ),
 )
 
 

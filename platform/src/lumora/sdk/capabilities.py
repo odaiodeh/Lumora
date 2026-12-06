@@ -46,6 +46,7 @@ class ChatResponse(SdkModel):
     model: str = ""
     input_tokens: NonNegStrictInt = 0
     output_tokens: NonNegStrictInt = 0
+    cost_microusd: NonNegStrictInt = 0
     finish_reason: str | None = None
 
 

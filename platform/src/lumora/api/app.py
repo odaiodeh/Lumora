@@ -6,11 +6,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from lumora.admissions import AdmitExecution
 from lumora.api.administration import router as administration_router
+from lumora.api.admissions import budgets_router
+from lumora.api.admissions import router as admissions_router
 from lumora.api.artifact_access import router as artifact_access_router
 from lumora.api.artifacts import router as artifacts_router
 from lumora.api.callables import router as callables_router
 from lumora.api.check_runs import router as check_runs_router
+from lumora.api.connections import router as connections_router
 from lumora.api.dependencies import Authenticator, HttpServices, OccurrenceLookup, ServicesFactory
 from lumora.api.programs import occurrences_router
 from lumora.api.programs import router as programs_router
@@ -21,7 +25,9 @@ from lumora.api.shares import router as shares_router
 from lumora.api.verification_access import router as verification_access_router
 from lumora.api.verification_auth import EvidenceAuthenticator
 from lumora.api.verifications import router as verifications_router
+from lumora.budgets import BudgetLedger
 from lumora.catalog import Catalog
+from lumora.connections import ConnectionService, CredentialBroker, OAuthAppRegistry
 from lumora.executions.ports import (
     ExecutionError,
     ExecutionLocationUnavailable,
@@ -33,7 +39,10 @@ from lumora.programs.revisions.publisher import ProgramPublishService
 from lumora.programs.store import ProgramStore
 from lumora.resources.library import ResourceLibraryService
 from lumora.resources.probe import ResourceProbeService
-from lumora.services.access.administrators import AdministratorAccessUnavailable
+from lumora.services.access.administrators import (
+    AdministratorAccess,
+    AdministratorAccessUnavailable,
+)
 from lumora.services.access.credentials import WorkflowCredentialUnavailable
 from lumora.services.access.executions import ExecutionAccessUnavailable
 from lumora.services.administration.contracts import SettingsConflict, SettingsUnavailable
@@ -69,6 +78,12 @@ def create_app(
     programs: ProgramStore | None = None,
     program_publisher: ProgramPublishService | None = None,
     occurrence_lookup: OccurrenceLookup | None = None,
+    oauth_apps: OAuthAppRegistry | None = None,
+    connections: ConnectionService | None = None,
+    credential_broker: CredentialBroker | None = None,
+    budget_ledger: BudgetLedger | None = None,
+    budget_operator_access: AdministratorAccess | None = None,
+    admissions: AdmitExecution | None = None,
     host_ports: Mapping[str, object] | None = None,
     artifacts=None,
     artifact_access=None,
@@ -92,6 +107,12 @@ def create_app(
             programs,
             program_publisher,
             occurrence_lookup,
+            oauth_apps,
+            connections,
+            credential_broker,
+            budget_ledger,
+            budget_operator_access,
+            admissions,
             host_ports,
             artifacts,
             artifact_access,
@@ -131,6 +152,12 @@ def create_app(
             programs=programs,
             program_publisher=program_publisher,
             occurrence_lookup=occurrence_lookup,
+            oauth_apps=oauth_apps,
+            connections=connections,
+            credential_broker=credential_broker,
+            budget_ledger=budget_ledger,
+            budget_operator_access=budget_operator_access,
+            admissions=admissions,
             host_ports=host_ports,
             artifacts=artifacts,
             artifact_access=artifact_access,
@@ -146,6 +173,9 @@ def create_app(
     app.include_router(callables_router)
     app.include_router(programs_router)
     app.include_router(occurrences_router)
+    app.include_router(connections_router)
+    app.include_router(admissions_router)
+    app.include_router(budgets_router)
     app.include_router(artifacts_router)
     app.include_router(artifact_access_router)
     app.include_router(verifications_router)

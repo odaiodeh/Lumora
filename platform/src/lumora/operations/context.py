@@ -11,6 +11,7 @@ from lumora.operations.taint import TaintRedactor
 from lumora.sdk import (
     ApprovalDecision,
     ApprovalRequest,
+    BudgetPort,
     BudgetReport,
     CallInfo,
     SdkModel,
@@ -149,8 +150,11 @@ class LocalBudgetPort:
             return None
         return max(0, self._limit - self._spent)
 
-    async def request_topup(self, additional_microusd: int) -> bool:
+    async def request_topup(
+        self, additional_microusd: int, *, additional_tokens: int = 0
+    ) -> bool:
         delta = _require_nonneg_int(additional_microusd, label="additional_microusd")
+        _require_nonneg_int(additional_tokens, label="additional_tokens")
         if self._limit is None:
             return True
         return self._spent + delta <= self._limit
@@ -230,6 +234,7 @@ class LocalOperationContext:
         secret_resolver: SecretResolver | None = None,
         bearer_resolver: BearerTokenResolver | None = None,
         budget_limit_microusd: int | None = None,
+        budget_port: BudgetPort | None = None,
     ) -> None:
         self._call = call
         self._redactor = redactor or TaintRedactor()
@@ -240,7 +245,11 @@ class LocalOperationContext:
             secret_resolver=secret_resolver,
             bearer_resolver=bearer_resolver,
         )
-        self._budget = LocalBudgetPort(limit_microusd=budget_limit_microusd)
+        self._budget: BudgetPort = (
+            budget_port
+            if budget_port is not None
+            else LocalBudgetPort(limit_microusd=budget_limit_microusd)
+        )
         self._trace = LocalTracePort(self._redactor)
         self._cancel = LocalCancelPort()
 
@@ -265,7 +274,7 @@ class LocalOperationContext:
         return self._secrets
 
     @property
-    def budget(self) -> LocalBudgetPort:
+    def budget(self) -> BudgetPort:
         return self._budget
 
     @property

@@ -15,6 +15,7 @@ BASELINE_PATH = Path(__file__).with_name("v4_ratchet_baseline.json")
 FORBIDDEN_MODULE_PREFIXES = (
     "lumora.elements",
     "lumora.services.connections",
+    "lumora.services.access.admission",
     "lumora.services.scheduling.admission",
     "lumora.executions.events",
     "lumora.executions.adapters.mongo.event_sources",
@@ -49,6 +50,7 @@ FORBIDDEN_SYMBOLS = frozenset(
         "ChildContracts",
         "ConfiguredInterface",
         "AuthHandle",
+        "WorkflowAccessService",
         "MongoConfigurationSecrets",
         "RedisApprovalGate",
         "RedisInteractionStore",

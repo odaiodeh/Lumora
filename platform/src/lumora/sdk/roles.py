@@ -52,6 +52,7 @@ class ReconcileResult(SdkModel):
     outcome: ReconcileOutcome
     output: JsonValue = None
     actual_cost_microusd: NonNegStrictInt | None = None
+    actual_tokens: NonNegStrictInt | None = None
     message: str = ""
 
 

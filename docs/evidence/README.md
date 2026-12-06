@@ -4,6 +4,7 @@ Start with [status](../status.md) and [plan](../plan.md). Read evidence for spec
 
 ## Latest checkpoint
 
+- [2026-12-06: M5 Admission, `My Connections` & `ExecutionBudget`](2026-12-06-m5-admission-connections-budgets.md): `AdmitExecution` + immutable `AdmissionRecord` + `AdmittedExecutionRunner`, `My Connections` OAuth 3LO + Redis single-flight + CAS rotation fencing + Jira 3LO (`OWNER`/`CALLER`), exact micro-USD `BudgetLedger` + monotonic chains + `OUTCOME_UNKNOWN` holds + workflow-time deadlines, real Mongo/Redis/ASGI tests, and 2-pass Astra 6.2 High remediation.
 - [2026-12-06: M3–M4 Operations, Programs, `lumora.graph@1` & Lockfiles](2026-12-06-m3-m4-operations-programs.md): RE-10 safe delivery (`run-engine` `f9dbca1`), 10 Operation plugins, unified `ProgramRuntime` (zero `runengine.programs.graph`), built-in `lumora.graph@1`, non-secret `RevisionManifest`, C8 occurrences, shipped ADLC/Git/Review/Verification execution, real Mongo + Temporal parent/child replay, and 2-pass Astra 6.2 High gates.
 - [2026-11-14: Graph overlays](2026-11-14-graph-overlays.md) / [Wait](2026-11-14-wait-observation.md) / [Inline controls](2026-11-14-inline-controls.md) / [Nested authoring](2026-11-14-nested-authoring.md) / [Occurrences](2026-11-12-occurrences.md) / [Call sites](2026-11-12-call-sites.md) / [ADLC recovery](2026-11-12-adlc-review-recovery.md) / [Mixed delivery](2026-11-12-mixed-delivery.md) / [Strategies](2026-11-12-coordinator-strategies.md): preserved historical v3 C5–C8 baselines.
 
@@ -29,18 +30,7 @@ Start with [status](../status.md) and [plan](../plan.md). Read evidence for spec
 - [2026-11-05: workload/graph boundaries](2026-11-05-graph-boundaries.md): shared services, explicit node bindings and saved sessions.
 - [2026-11-05: managed artifact capabilities](2026-11-05-managed-artifacts.md): root-scoped artifact access, Local Engineering and terminal retirement.
 - Earlier Engineering: [artifacts](2026-11-05-engineering-artifacts.md), [native Local](2026-11-05-engineering-native.md), [application](2026-11-05-engineering-slice.md); fixture candidates and deterministic peers, not live coding acceptance.
-- [2026-11-05: event credential rotation](2026-11-05-event-rotation.md) records
-  the owner-scoped atomic swap, uncertain reply recovery and in-flight limitation.
-- [2026-11-05: frozen placement](2026-11-05-frozen-placement.md) records the
-  source settings placement tree, client journey and remaining observation gaps.
-- [2026-11-05: direct issuance](2026-11-05-direct-issuance.md) records the
-  post-registration root check and direct-grant revocation behavior.
-- [2026-11-05: verification outcome consistency](2026-11-05-verification-outcomes.md)
-  records rejection of outcomes that contradict their evidence and its trust limits.
-- [2026-11-05: authentication expiry fence](2026-11-05-auth-expiry.md) records
-  the Mongo-clock check for review and verification workflow credentials.
-- [2026-11-05: source settings and receiver delivery handoff](2026-11-05-source-settings.md)
-  records the owner-scoped frozen settings contract and the SDK capability request.
+- [2026-11-05: event credential rotation](2026-11-05-event-rotation.md) / [frozen placement](2026-11-05-frozen-placement.md) / [direct issuance](2026-11-05-direct-issuance.md) / [verification outcome consistency](2026-11-05-verification-outcomes.md) / [auth expiry](2026-11-05-auth-expiry.md) / [source settings](2026-11-05-source-settings.md): earlier v3 access/verification snapshots.
 - [2026-11-05: authenticated event admission](2026-11-05-event-admission.md)
   records immutable source consent, frozen template binding, canonical deduplication,
   native review/verification, API/worker recovery/replay/privacy and production clients.

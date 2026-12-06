@@ -2,8 +2,11 @@
 
 from collections.abc import Iterable, Mapping
 from typing import Any
+from uuid import UUID
 
 from pydantic import JsonValue
+
+from lumora.sdk import ConnectionTokenPort, PrincipalMode, get_host_port_metadata
 
 _REDACTED = "[REDACTED]"
 
@@ -48,3 +51,52 @@ class TaintRedactor:
         if isinstance(value, (list, tuple)):
             return [self.redact_json(item) for item in value]
         return self.redact_text(str(value))
+
+
+class _TaintingConnectionTokenPort:
+    """Wraps ConnectionTokenPort so every JIT bearer token enters TaintRedactor (S-06)."""
+
+    def __init__(
+        self,
+        delegate: ConnectionTokenPort,
+        redactor: TaintRedactor,
+        secret_sink: set[str],
+    ) -> None:
+        self._delegate = delegate
+        self._redactor = redactor
+        self._secret_sink = secret_sink
+
+    async def get_bearer_token(
+        self,
+        *,
+        provider_key: str,
+        principal_mode: PrincipalMode,
+        required_scopes: tuple[str, ...] = (),
+        connection_id: UUID | None = None,
+        resource_id: UUID | None = None,
+    ) -> str:
+        token = await self._delegate.get_bearer_token(
+            provider_key=provider_key,
+            principal_mode=principal_mode,
+            required_scopes=required_scopes,
+            connection_id=connection_id,
+            resource_id=resource_id,
+        )
+        if token:
+            self._secret_sink.add(token)
+            self._redactor.register(token)
+        return token
+
+
+def taint_attempt_host_ports(
+    filtered_hp: Mapping[str, object],
+    redactor: TaintRedactor,
+    secret_sink: set[str],
+) -> dict[str, object]:
+    """Construct ONE attempt-scoped tainting host-port map for both op and resource injection."""
+    out = dict(filtered_hp)
+    token_hp_key = get_host_port_metadata(ConnectionTokenPort).key
+    raw_token_port = out.get(token_hp_key)
+    if isinstance(raw_token_port, ConnectionTokenPort):
+        out[token_hp_key] = _TaintingConnectionTokenPort(raw_token_port, redactor, secret_sink)
+    return out

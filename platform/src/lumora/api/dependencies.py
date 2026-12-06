@@ -7,14 +7,17 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
 
+from lumora.admissions import AdmitExecution, AdmittedExecutionRunner
 from lumora.api.verification_auth import EvidenceAuthenticator
+from lumora.budgets import BudgetLedger
 from lumora.catalog import Catalog
+from lumora.connections import ConnectionService, CredentialBroker, OAuthAppRegistry
 from lumora.programs.occurrences import OccurrenceCursorPage
 from lumora.programs.revisions.publisher import ProgramPublishService
 from lumora.programs.store import ProgramStore
 from lumora.resources.library import ResourceLibraryService
 from lumora.resources.probe import ResourceProbeService
-from lumora.services.access.admission import WorkflowAccessService
+from lumora.services.access.administrators import AdministratorAccess
 from lumora.services.administration.service import ConfigurationService
 from lumora.services.artifacts.access import ArtifactAccessService
 from lumora.services.artifacts.service import ArtifactService
@@ -42,6 +45,13 @@ class HttpServices:
     programs: ProgramStore | None = None
     program_publisher: ProgramPublishService | None = None
     occurrence_lookup: OccurrenceLookup | None = None
+    oauth_apps: OAuthAppRegistry | None = None
+    connections: ConnectionService | None = None
+    credential_broker: CredentialBroker | None = None
+    budget_ledger: BudgetLedger | None = None
+    budget_operator_access: AdministratorAccess | None = None
+    admissions: AdmitExecution | None = None
+    execution_runner: AdmittedExecutionRunner | None = None
     host_ports: Mapping[str, object] | None = None
     share_notifications: ShareNotifications | None = None
     artifacts: ArtifactService | None = None
@@ -54,7 +64,6 @@ class HttpServices:
     reviews: ReviewService | None = None
     review_access: ReviewAccessService | None = None
     reporting: ReportingService | None = None
-    workflow_access: WorkflowAccessService | None = None
     configuration: ConfigurationService | None = None
     consents: ConsentService | None = None
 

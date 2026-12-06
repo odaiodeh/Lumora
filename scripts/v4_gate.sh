@@ -27,6 +27,8 @@ V4_CANDIDATES=(
   "platform/src/lumora/executions/gateway"
   "platform/src/lumora/api/callables.py"
   "platform/src/lumora/api/programs.py"
+  "platform/src/lumora/api/connections.py"
+  "platform/src/lumora/api/admissions.py"
   "platform/src/lumora/bootstrap/v4.py"
   "platform/src/plugins"
   "platform/tests/architecture/test_v4_invariants.py"

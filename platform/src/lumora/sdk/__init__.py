@@ -1,6 +1,12 @@
 """Lumora v4-Final Plugin SDK — pure declarations with zero lumora.* or engine SDK imports."""
 
-from lumora.sdk.auth import BearerAuth, ConnectionRequirement, HttpAuth, PrincipalMode
+from lumora.sdk.auth import (
+    BearerAuth,
+    ConnectionRequirement,
+    ConnectionTokenPort,
+    HttpAuth,
+    PrincipalMode,
+)
 from lumora.sdk.capabilities import (
     ChatMessage,
     ChatModel,
@@ -113,6 +119,7 @@ __all__ = [
     # Auth
     "BearerAuth",
     "ConnectionRequirement",
+    "ConnectionTokenPort",
     "HttpAuth",
     "PrincipalMode",
     # Capabilities

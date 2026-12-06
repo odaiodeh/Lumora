@@ -1,12 +1,22 @@
 """Detached consent port double and common ownership/revocation persistence assertions."""
 
 from datetime import datetime
+from typing import Protocol
 
 import pytest
 
 from lumora.executions.domain.consent import WorkflowConsent
-from lumora.services.access.consent import WorkflowConsentStore
 from lumora.services.identity.domain import Identity
+
+
+class WorkflowConsentStore(Protocol):
+    async def create(self, consent: WorkflowConsent) -> None: ...
+
+    async def get(
+        self, consent_id: str, owner: Identity, *, active_at: datetime | None = None
+    ) -> WorkflowConsent: ...
+
+    async def revoke(self, consent_id: str, owner: Identity) -> None: ...
 
 
 class MemoryWorkflowConsents:

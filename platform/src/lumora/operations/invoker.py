@@ -23,7 +23,7 @@ from lumora.operations.errors import (
     OperationValidationError,
 )
 from lumora.operations.mediation import ExecutionPlacement, MediationGate
-from lumora.operations.taint import TaintRedactor
+from lumora.operations.taint import TaintRedactor, taint_attempt_host_ports
 from lumora.resources.builder import ResourceDagBuilder
 from lumora.resources.errors import ResourceDagError
 from lumora.resources.store import ResourceStore, SavedResource
@@ -163,13 +163,14 @@ class OperationInvoker:
         typed_input: Any,
         owner_id: str,
         ctx: LocalOperationContext,
+        attempt_host_ports: Mapping[str, object],
         host_kwargs: Mapping[str, Any],
         secret_sink: set[str],
     ) -> Any:
         async with self._dag_builder.build_dependencies_for_config(
             prepared.desc.ref_fields,
             prepared.effective_cfg,
-            host_ports=prepared.filtered_hp,
+            host_ports=attempt_host_ports,
             owner_id=owner_id,
             secret_sink=secret_sink,
         ) as graph:
@@ -210,14 +211,15 @@ class OperationInvoker:
             raise OperationValidationError(
                 f"Operation {operation_key!r} is neither callable nor defines .execute()"
             )
+        secret_sink: set[str] = set()
+        attempt_hp = taint_attempt_host_ports(prepared.filtered_hp, ctx.redactor, secret_sink)
         host_kwargs = build_host_port_kwargs(
             fn,
             required_host_ports=prepared.shape.required_host_ports,
-            available_host_ports=prepared.filtered_hp,
+            available_host_ports=attempt_hp,
             catalog=self._catalog,
             owner_label=f"Operation {operation_key!r}",
         )
-        secret_sink: set[str] = set()
         try:
             raw_result = await self._run_in_dag(
                 prepared,
@@ -225,6 +227,7 @@ class OperationInvoker:
                 typed_input=typed_input,
                 owner_id=owner_id,
                 ctx=ctx,
+                attempt_host_ports=attempt_hp,
                 host_kwargs=host_kwargs,
                 secret_sink=secret_sink,
             )
@@ -270,6 +273,7 @@ class OperationInvoker:
             label=f"Operation {operation_key!r} output",
             error_cls=OperationContractMismatchError,
         )
+        raw_reports: tuple[BudgetReport, ...] = getattr(ctx.budget, "reports", ())
         clean_usage = tuple(
             report.model_copy(
                 update={
@@ -283,7 +287,7 @@ class OperationInvoker:
                     ),
                 }
             )
-            for report in ctx.budget.reports
+            for report in raw_reports
         )
         return OperationAttemptResult(
             output=clean_output,
@@ -364,14 +368,15 @@ class OperationInvoker:
             )
         typed_input = self._validate_input(input_data, prepared.shape, operation_key)
         ctx = context or LocalOperationContext(call)
+        secret_sink: set[str] = set()
+        attempt_hp = taint_attempt_host_ports(prepared.filtered_hp, ctx.redactor, secret_sink)
         host_kwargs = build_host_port_kwargs(
             reconcile_fn,
             required_host_ports=prepared.shape.required_host_ports,
-            available_host_ports=prepared.filtered_hp,
+            available_host_ports=attempt_hp,
             catalog=self._catalog,
             owner_label=f"Operation {operation_key!r}.reconcile",
         )
-        secret_sink: set[str] = set()
         try:
             raw = await self._run_in_dag(
                 prepared,
@@ -379,6 +384,7 @@ class OperationInvoker:
                 typed_input=typed_input,
                 owner_id=owner_id,
                 ctx=ctx,
+                attempt_host_ports=attempt_hp,
                 host_kwargs=host_kwargs,
                 secret_sink=secret_sink,
             )

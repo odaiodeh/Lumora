@@ -30,6 +30,7 @@ from lumora.programs.errors import (
     format_validation_error,
 )
 from lumora.programs.occurrences import OccurrenceRecorder, StepOccurrenceStatus
+from lumora.programs.ports import ExecutionBudgetHook
 from lumora.programs.store import ProgramStore, require_owned_revision
 from lumora.sdk import (
     CallBinding,
@@ -60,6 +61,7 @@ class LocalProgramRuntime:
         approval_handler: ApprovalHandler | None = None,
         environment_bindings: Mapping[str, str] | None = None,
         blob_store: BlobStore | None = None,
+        budget_hook: ExecutionBudgetHook | None = None,
         clock_ms: Callable[[], int] | None = None,
         max_depth: int = 16,
         depth: int = 0,
@@ -77,6 +79,7 @@ class LocalProgramRuntime:
         self._approval_handler = approval_handler
         self._environment_bindings = dict(environment_bindings or {})
         self._blob_store: BlobStore = blob_store if blob_store is not None else InMemoryBlobStore()
+        self._budget_hook = budget_hook
         self._clock_ms = clock_ms or (lambda: int(time.time() * 1000))
         self._max_depth = max_depth
         self._depth = depth
@@ -218,27 +221,29 @@ class LocalProgramRuntime:
             target_key=binding.operation_key,
             started_epoch_ms=self.now_epoch_ms(),
         )
-        raw_out = await self._run_tracked(
+        op_coro = run_local_operation_loop(
+            catalog=self._catalog,
+            invoker=self._invoker,
+            binding=binding,
+            input_dict=adapted_in,
+            root_execution_id=self._root_execution_id,
+            execution_id=self._execution_id,
+            owner_id=self._owner_id,
             occ_key=occ_key,
             call_key=call_key,
-            coro=run_local_operation_loop(
-                catalog=self._catalog,
-                invoker=self._invoker,
-                binding=binding,
-                input_dict=adapted_in,
-                root_execution_id=self._root_execution_id,
-                execution_id=self._execution_id,
-                owner_id=self._owner_id,
-                occ_key=occ_key,
-                call_key=call_key,
-                placement=placement,
-                host_ports=self._host_ports,
-                approval_handler=self._approval_handler,
-                sleep_fn=self.sleep,
-                events_sink=self._events,
-                timeout_seconds=timeout_seconds,
-            ),
+            placement=placement,
+            host_ports=self._host_ports,
+            approval_handler=self._approval_handler,
+            sleep_fn=self.sleep,
+            events_sink=self._events,
+            timeout_seconds=timeout_seconds,
+            budget_hook=self._budget_hook,
         )
+        if self._budget_hook is not None:
+            async with self._budget_hook.track_task():
+                raw_out = await self._run_tracked(occ_key=occ_key, call_key=call_key, coro=op_coro)
+        else:
+            raw_out = await self._run_tracked(occ_key=occ_key, call_key=call_key, coro=op_coro)
         return adapt_slot_output(self._catalog, adapter, raw_out)
 
     async def _resolve_program_target(
@@ -292,6 +297,11 @@ class LocalProgramRuntime:
             child_name: self._environment_bindings.get(parent_name, parent_name)
             for child_name, parent_name in binding.environment_imports.items()
         }
+        child_budget_hook = (
+            self._budget_hook.for_child(child_exec_id)
+            if self._budget_hook is not None
+            else None
+        )
         child_rt = LocalProgramRuntime(
             self._catalog,
             self._invoker,
@@ -304,6 +314,7 @@ class LocalProgramRuntime:
             approval_handler=self._approval_handler,
             environment_bindings=imported_envs,
             blob_store=self._blob_store,
+            budget_hook=child_budget_hook,
             clock_ms=self._clock_ms,
             max_depth=self._max_depth,
             depth=self._depth + 1,
@@ -327,7 +338,11 @@ class LocalProgramRuntime:
             )
 
         async def _execute_and_adapt() -> JsonValue:
-            out = await _execute_tracked()
+            if child_budget_hook is not None:
+                async with child_budget_hook.track_task():
+                    out = await _execute_tracked()
+            else:
+                out = await _execute_tracked()
             return adapt_slot_output(self._catalog, adapter, out)
 
         def _mark_cancelled(reason: str) -> None:
@@ -354,6 +369,8 @@ class LocalProgramRuntime:
         binding, slot_contract = unwrap_slot(slot)
         timeout = options.timeout_seconds if options else None
         if isinstance(binding, ProgramBinding):
+            if self._budget_hook is not None:
+                timeout = self._budget_hook.remaining_timeout(timeout)
             handle = await self.start_child(slot, input_data, options=options)  # type: ignore[arg-type]
             if timeout is None:
                 return await handle.result()
@@ -389,6 +406,9 @@ class LocalProgramRuntime:
         )
 
     async def sleep(self, seconds: float) -> None:
+        if self._budget_hook is not None:
+            await self._budget_hook.bounded_sleep(seconds, asyncio.sleep)
+            return
         if seconds > 0:
             await asyncio.sleep(seconds)
 

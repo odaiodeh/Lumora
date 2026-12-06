@@ -15,10 +15,12 @@ from lumora.operations import (
     OperationExecutionError,
     OperationInvoker,
     OperationOutcomeUnknownError,
+    OperationValidationError,
     evaluate_delivery_failure,
 )
 from lumora.operations.context import ApprovalHandler
 from lumora.programs.errors import ProgramExecutionError, ProgramValidationError
+from lumora.programs.ports import ExecutionBudgetHook
 from lumora.sdk import (
     ApprovalPolicy,
     ApprovalRequest,
@@ -191,6 +193,154 @@ def _failure_from_exception(
     )
 
 
+async def _prepare_attempt(
+    *,
+    root_execution_id: str,
+    execution_id: str,
+    call_key: str,
+    occ_key: str,
+    attempt: int,
+    timeout_seconds: float | None,
+    approval_handler: ApprovalHandler | None,
+    budget_hook: ExecutionBudgetHook | None,
+) -> tuple[CallInfo, LocalOperationContext, float | None]:
+    deadline_ms: int | None = None
+    attempt_budget = None
+    call = CallInfo(
+        root_execution_id=root_execution_id,
+        execution_id=execution_id,
+        call_key=call_key,
+        attempt=attempt,
+        deadline_epoch_ms=budget_hook.deadline_epoch_ms if budget_hook is not None else None,
+        occurrence_key=occ_key,
+    )
+    if budget_hook is not None:
+        budget_hook.check_deadline()
+        deadline_ms = budget_hook.deadline_epoch_ms
+        await budget_hook.reserve(execution_id=execution_id, call_key=call_key, attempt=attempt)
+        try:
+            attempt_budget = budget_hook.make_attempt_budget_port(
+                execution_id=execution_id, call_key=call_key, attempt=attempt
+            )
+            effective_timeout = budget_hook.remaining_timeout(timeout_seconds)
+        except BaseException:
+            await _settle_failure(
+                budget_hook, call=call, dispatch_phase=DispatchPhase.PRE_DISPATCH
+            )
+            raise
+    else:
+        effective_timeout = timeout_seconds
+    call = call.model_copy(update={"deadline_epoch_ms": deadline_ms})
+    ctx = LocalOperationContext(
+        call, approval_handler=approval_handler, budget_port=attempt_budget
+    )
+    return call, ctx, effective_timeout
+
+
+async def _settle_success(
+    budget_hook: ExecutionBudgetHook | None, *, call: CallInfo, usage: tuple[Any, ...]
+) -> None:
+    if budget_hook is None:
+        return
+    actual_cost = sum(int(r.cost_microusd) for r in usage)
+    actual_tokens = sum(int(r.input_tokens) + int(r.output_tokens) for r in usage)
+    await budget_hook.settle(
+        execution_id=call.execution_id, call_key=call.call_key, attempt=call.attempt,
+        succeeded=True, actual_cost_microusd=actual_cost, actual_tokens=actual_tokens,
+        dispatch_phase=DispatchPhase.DISPATCHED,
+    )
+
+
+async def _reconcile_local_attempt(
+    *,
+    invoker: OperationInvoker,
+    binding: OperationBinding,
+    input_dict: dict[str, JsonValue],
+    call: CallInfo,
+    attempt_ctx: LocalOperationContext,
+    owner_id: str,
+    placement: ExecutionPlacement,
+    host_ports: Mapping[str, object],
+    budget_hook: ExecutionBudgetHook | None,
+    failure: ExecutionFailure,
+) -> JsonValue:
+    reconcile_ctx = LocalOperationContext(call, redactor=attempt_ctx.redactor)
+    rec = await invoker.reconcile(
+        binding.operation_key, config=binding.config, input_data=input_dict,
+        call=call, owner_id=owner_id, placement=placement, host_ports=host_ports,
+        context=reconcile_ctx,
+    )
+    if rec.outcome is ReconcileOutcome.SUCCEEDED:
+        if budget_hook is not None and (
+            rec.actual_cost_microusd is not None or rec.actual_tokens is not None
+        ):
+            await budget_hook.reconcile_hold(
+                execution_id=call.execution_id, call_key=call.call_key, attempt=call.attempt,
+                actual_cost_microusd=(
+                    int(rec.actual_cost_microusd) if rec.actual_cost_microusd is not None else None
+                ),
+                actual_tokens=int(rec.actual_tokens) if rec.actual_tokens is not None else None,
+                receipt_id=f"reconcile:{call.execution_id}:{call.call_key}:{call.attempt}",
+            )
+        return rec.output
+    raise OperationOutcomeUnknownError(failure) from None
+
+
+async def _settle_failure(
+    budget_hook: ExecutionBudgetHook | None, *, call: CallInfo, dispatch_phase: DispatchPhase
+) -> None:
+    if budget_hook is None:
+        return
+    await budget_hook.settle(
+        execution_id=call.execution_id, call_key=call.call_key, attempt=call.attempt,
+        succeeded=False, actual_cost_microusd=None, actual_tokens=0,
+        dispatch_phase=dispatch_phase,
+    )
+
+
+async def _run_attempt_once(
+    *,
+    invoker: OperationInvoker,
+    binding: OperationBinding,
+    input_dict: dict[str, JsonValue],
+    call: CallInfo,
+    ctx: LocalOperationContext,
+    owner_id: str,
+    placement: ExecutionPlacement,
+    host_ports: Mapping[str, object],
+    eff_timeout: float | None,
+    budget_hook: ExecutionBudgetHook | None,
+) -> Any:
+    """Own one attempt's reservation lifecycle across success, error, validation, and cancel."""
+    try:
+        coro = invoker.invoke(
+            binding.operation_key, config=binding.config, input_data=input_dict,
+            call=call, owner_id=owner_id, placement=placement, host_ports=host_ports, context=ctx,
+        )
+        res = await (asyncio.wait_for(coro, timeout=eff_timeout) if eff_timeout else coro)
+    except (OperationValidationError, MediationContainmentError):
+        await _settle_failure(budget_hook, call=call, dispatch_phase=DispatchPhase.PRE_DISPATCH)
+        raise
+    except (OperationExecutionError, TimeoutError) as exc:
+        failure = _failure_from_exception(binding.operation_key, exc)
+        await _settle_failure(budget_hook, call=call, dispatch_phase=failure.dispatch_phase)
+        exceeded = getattr(ctx.budget, "last_exceeded", None)
+        if (
+            failure.kind is FailureKind.BUDGET_EXCEEDED
+            or failure.code in ("BudgetExceededError", "AgentBudgetExceededError")
+        ) and isinstance(exceeded, Exception):
+            raise exceeded from None
+        raise
+    except asyncio.CancelledError:
+        await _settle_failure(budget_hook, call=call, dispatch_phase=DispatchPhase.UNKNOWN)
+        raise
+    except BaseException:
+        await _settle_failure(budget_hook, call=call, dispatch_phase=DispatchPhase.DISPATCHED)
+        raise
+    await _settle_success(budget_hook, call=call, usage=res.usage)
+    return res
+
+
 async def run_local_operation_loop(
     *,
     catalog: Catalog,
@@ -208,34 +358,34 @@ async def run_local_operation_loop(
     sleep_fn: Callable[[float], Any],
     events_sink: list[dict[str, JsonValue]],
     timeout_seconds: float | None,
+    budget_hook: ExecutionBudgetHook | None = None,
 ) -> JsonValue:
-    """Execute one local OperationBinding under RE-10 delivery/reconcile rules."""
+    """Execute one local OperationBinding under RE-10 delivery/reconcile and B-03 budget rules."""
     desc = catalog.operation(binding.operation_key)
     attempt = 1
     while True:
-        call = CallInfo(
+        call, ctx, eff_timeout = await _prepare_attempt(
             root_execution_id=root_execution_id,
             execution_id=execution_id,
             call_key=call_key,
+            occ_key=occ_key,
             attempt=attempt,
-            occurrence_key=occ_key,
+            timeout_seconds=timeout_seconds,
+            approval_handler=approval_handler,
+            budget_hook=budget_hook,
         )
-        ctx = LocalOperationContext(call, approval_handler=approval_handler)
         try:
-            coro = invoker.invoke(
-                binding.operation_key,
-                config=binding.config,
-                input_data=input_dict,
+            res = await _run_attempt_once(
+                invoker=invoker,
+                binding=binding,
+                input_dict=input_dict,
                 call=call,
+                ctx=ctx,
                 owner_id=owner_id,
                 placement=placement,
                 host_ports=host_ports,
-                context=ctx,
-            )
-            res = (
-                await asyncio.wait_for(coro, timeout=timeout_seconds)
-                if timeout_seconds is not None
-                else await coro
+                eff_timeout=eff_timeout,
+                budget_hook=budget_hook,
             )
             events_sink.extend(dict(ev) for ev in res.events)
             return res.output
@@ -250,23 +400,19 @@ async def run_local_operation_loop(
             )
             if dec.action in (DeliveryAction.RETRY_PRE_DISPATCH, DeliveryAction.RETRY_SAFE):
                 assert dec.next_attempt is not None
-                if dec.backoff_seconds is not None and dec.backoff_seconds > 0:
-                    await sleep_fn(dec.backoff_seconds)
+                if dec.backoff_seconds and dec.backoff_seconds > 0:
+                    if budget_hook is not None:
+                        await budget_hook.bounded_sleep(dec.backoff_seconds, sleep_fn)
+                    else:
+                        await sleep_fn(dec.backoff_seconds)
                 attempt = dec.next_attempt
                 continue
             if dec.action is DeliveryAction.RECONCILE:
-                rec = await invoker.reconcile(
-                    binding.operation_key,
-                    config=binding.config,
-                    input_data=input_dict,
-                    call=call,
-                    owner_id=owner_id,
-                    placement=placement,
-                    host_ports=host_ports,
+                return await _reconcile_local_attempt(
+                    invoker=invoker, binding=binding, input_dict=input_dict, call=call,
+                    attempt_ctx=ctx, owner_id=owner_id, placement=placement,
+                    host_ports=host_ports, budget_hook=budget_hook, failure=dec.failure,
                 )
-                if rec.outcome is ReconcileOutcome.SUCCEEDED:
-                    return rec.output
-                raise OperationOutcomeUnknownError(dec.failure) from None
             if dec.action is DeliveryAction.OUTCOME_UNKNOWN:
                 raise OperationOutcomeUnknownError(dec.failure) from None
             if isinstance(exc, TimeoutError):

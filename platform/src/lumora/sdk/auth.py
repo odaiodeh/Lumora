@@ -3,11 +3,12 @@
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import Protocol
+from uuid import UUID
 
 from pydantic import model_validator
 
 from lumora.sdk.keys import SdkModel, validate_identifier
-from lumora.sdk.ports import port
+from lumora.sdk.ports import HostLifetime, host_port, port
 
 
 class PrincipalMode(StrEnum):
@@ -44,3 +45,22 @@ class ConnectionRequirement(SdkModel):
         if any(not scope.strip() for scope in self.required_scopes):
             raise ValueError("ConnectionRequirement.required_scopes entries must be non-empty")
         return self
+
+
+@host_port(
+    "lumora.host.connection_tokens@1",
+    lifetime=HostLifetime.ATTEMPT,
+    title="Connection Tokens",
+)
+class ConnectionTokenPort(Protocol):
+    """Attempt-scoped @host_port minting JIT OAuth access tokens for Auth Connectors (S-03)."""
+
+    async def get_bearer_token(
+        self,
+        *,
+        provider_key: str,
+        principal_mode: PrincipalMode,
+        required_scopes: tuple[str, ...] = (),
+        connection_id: UUID | None = None,
+        resource_id: UUID | None = None,
+    ) -> str: ...

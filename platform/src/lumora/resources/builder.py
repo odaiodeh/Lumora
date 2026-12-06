@@ -33,7 +33,37 @@ from lumora.resources.store import (
     ResourceStore,
     SavedResource,
 )
-from lumora.sdk import Scope
+from lumora.sdk import ConnectionTokenPort, PrincipalMode, Scope, get_host_port_metadata
+
+
+class _ResourceBoundConnectionTokenPort:
+    """Pins resource_id on ConnectionTokenPort so each Auth Connector resolves its own grant."""
+
+    def __init__(self, delegate: ConnectionTokenPort, resource_id: UUID) -> None:
+        self._delegate = delegate
+        self._resource_id = resource_id
+
+    async def get_bearer_token(
+        self,
+        *,
+        provider_key: str,
+        principal_mode: PrincipalMode,
+        required_scopes: tuple[str, ...] = (),
+        connection_id: UUID | None = None,
+        resource_id: UUID | None = None,
+    ) -> str:
+        if resource_id is not None and resource_id != self._resource_id:
+            raise PermissionError(
+                f"Resource-bound ConnectionTokenPort cannot switch resource_id from "
+                f"{self._resource_id} to {resource_id}"
+            )
+        return await self._delegate.get_bearer_token(
+            provider_key=provider_key,
+            principal_mode=principal_mode,
+            required_scopes=required_scopes,
+            connection_id=connection_id,
+            resource_id=self._resource_id,
+        )
 
 
 @dataclass(frozen=True)
@@ -229,12 +259,20 @@ class ResourceDagBuilder:
             raise ResourceDagError(
                 f"Resource implementation {rec.type_key!r} is neither callable nor has .build()"
             )
+        token_hp_key = get_host_port_metadata(ConnectionTokenPort).key
+        node_host_ports: Mapping[str, object] = host_ports
+        raw_tokens = host_ports.get(token_hp_key)
+        if token_hp_key in desc.host_ports and isinstance(raw_tokens, ConnectionTokenPort):
+            node_host_ports = {
+                **host_ports,
+                token_hp_key: _ResourceBoundConnectionTokenPort(raw_tokens, resource_id),
+            }
         raw = invoke_with_declared_host_ports(
             fn,
             cfg,
             deps,
             declared_host_ports=desc.host_ports,
-            available_host_ports=host_ports,
+            available_host_ports=node_host_ports,
             catalog=self._catalog,
             owner_label=f"Resource {rec.type_key!r}",
         )
