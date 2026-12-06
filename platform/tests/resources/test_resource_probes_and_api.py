@@ -13,18 +13,28 @@ from lumora.api.app import create_app
 from lumora.bootstrap.v4 import compose_v4_resources
 from lumora.catalog import Catalog
 from lumora.resources.adapters.http_pool import DestinationPolicy
+from lumora.resources.adapters.secret_cipher import FernetSecretCipher
 from lumora.resources.errors import (
     ResourceProbeUnsupportedError,
     ResourceValidationError,
 )
 from lumora.resources.library import ResourceLibraryService
 from lumora.resources.probe import ResourceProbeService
+from lumora.resources.secrets import (
+    EphemeralSecretCipher,
+    rehydrate_config,
+    restore_unchanged_secrets,
+    seal_tier2_config,
+)
 from lumora.resources.store import InMemoryResourceStore
 from lumora.sdk import (
+    ConnectionTokenPort,
     Plugin,
+    PrincipalMode,
     ProbeResult,
     ProbeStatus,
     Ref,
+    get_host_port_metadata,
     port,
     resource_type,
 )
@@ -505,3 +515,106 @@ async def test_production_create_app_v4_resources_crud_secrets_probe_and_two_own
                 "openai_compatible.chat@1",
                 "gemini.chat@1",
             }
+
+
+@pytest.mark.asyncio
+async def test_tier2_secret_sealing_preserves_scalars_cipher_errors_and_probe_binds_resource_id():
+    # 1. Tier-2 sealing preserves benign scalars & URLs, and round-trips typed secrets as int.
+    schema = {
+        "type": "object",
+        "properties": {
+            "max_tokens": {"type": "integer"},
+            "token_url": {"type": "string"},
+            "enable_token_cache": {"type": "boolean"},
+            "pin_code": {"type": "integer", "x-lumora-secret": True},
+        },
+    }
+    cipher = EphemeralSecretCipher()
+    wire, sealed = seal_tier2_config(
+        {
+            "max_tokens": 4096,
+            "token_url": "https://auth.example/token",
+            "enable_token_cache": True,
+            "pin_code": 9876,
+        },
+        schema,
+        cipher,
+    )
+    assert wire == {
+        "max_tokens": 4096,
+        "token_url": "https://auth.example/token",
+        "enable_token_cache": True,
+        "pin_code": "[redacted]",
+    }
+    assert set(sealed) == {"/pin_code"}
+    restored = restore_unchanged_secrets(wire, sealed, cipher)
+    assert restored["pin_code"] == 9876 and type(restored["pin_code"]) is int
+    rehydrated, secrets_found = rehydrate_config(wire, sealed, cipher)
+    assert rehydrated["pin_code"] == 9876 and type(rehydrated["pin_code"]) is int
+    assert "9876" in secrets_found
+    with pytest.raises(ResourceValidationError):
+        rehydrate_config({}, sealed, cipher)
+    with pytest.raises(ResourceValidationError):
+        FernetSecretCipher().decrypt("not-a-valid-fernet-token")
+
+    # 2. ResourceProbeService.probe_saved binds ConnectionTokenPort to saved resource_id.
+    seen_resource_ids: list[UUID | None] = []
+
+    class _FakeTokenPort:
+        async def get_bearer_token(
+            self,
+            *,
+            provider_key: str,
+            principal_mode: PrincipalMode,
+            required_scopes: tuple[str, ...] = (),
+            connection_id: UUID | None = None,
+            resource_id: UUID | None = None,
+        ) -> str:
+            del provider_key, principal_mode, required_scopes, connection_id
+            seen_resource_ids.append(resource_id)
+            return "tok"
+
+    class _AuthCfg(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        label: str = "x"
+
+    @resource_type(
+        "probe.oauth_bound@1",
+        provides=ProbeSvcPort,
+        config=_AuthCfg,
+        host_ports=(ConnectionTokenPort,),
+    )
+    class _OAuthBoundRes:
+        @staticmethod
+        def build(cfg: _AuthCfg, *, connection_tokens: ConnectionTokenPort):
+            del cfg, connection_tokens
+            return object()
+
+        @staticmethod
+        async def probe(cfg: _AuthCfg, *, connection_tokens: ConnectionTokenPort) -> ProbeResult:
+            del cfg
+            await connection_tokens.get_bearer_token(
+                provider_key="jira", principal_mode=PrincipalMode.OWNER
+            )
+            return ProbeResult(status=ProbeStatus.OK, message="bound")
+
+    cat = Catalog()
+    cat.register_plugin(
+        Plugin(
+            key="probe.bound", version="1.0.0", ports=(ProbeSvcPort,), resources=(_OAuthBoundRes,)
+        )
+    )
+    cat.validate()
+    store = InMemoryResourceStore()
+    lib = ResourceLibraryService(cat, store)
+    saved = await lib.create(
+        owner_id="user:alice", type_key="probe.oauth_bound@1", name="a1", config={}
+    )
+    probe_svc = ResourceProbeService(cat, store)
+    res = await probe_svc.probe_saved(
+        saved.resource_id,
+        owner_id="user:alice",
+        host_ports={get_host_port_metadata(ConnectionTokenPort).key: _FakeTokenPort()},
+    )
+    assert res.status is ProbeStatus.OK
+    assert seen_resource_ids == [saved.resource_id]

@@ -3,8 +3,6 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from pydantic import JsonValue
-
 from lumora.admissions.errors import (
     AdmissionDeniedError,
     AdmissionNotFoundError,
@@ -19,8 +17,7 @@ from lumora.programs.revisions.manifest import (
     PinnedOperationBinding,
     PinnedResourceRef,
     RevisionManifest,
-    compute_manifest_digest,
-    strip_visual_layout,
+    compute_revision_content_digest,
 )
 from lumora.programs.store import ProgramStore, StoredRevisionRecord
 from lumora.resources.store import ResourceStore
@@ -42,16 +39,14 @@ def verify_stored_revision_digest(
     manifest: RevisionManifest,
 ) -> None:
     """Recompute canonical semantic digest from stored config+manifest and verify integrity."""
-    semantic_config = strip_visual_layout(rev.coordinator_key, dict(rev.config))
-    digest_input: dict[str, JsonValue] = {
-        "coordinator_key": rev.coordinator_key,
-        "contract_key": manifest.contract_key,
-        "semantic_config": semantic_config,
-        "operation_bindings": [b.model_dump(mode="json") for b in manifest.operation_bindings],
-        "program_bindings": [b.model_dump(mode="json") for b in manifest.program_bindings],
-        "resource_closure": [r.model_dump(mode="json") for r in manifest.resource_closure],
-    }
-    expected = compute_manifest_digest(digest_input)
+    expected = compute_revision_content_digest(
+        coordinator_key=rev.coordinator_key,
+        contract_key=manifest.contract_key,
+        config=rev.config,
+        operation_bindings=manifest.operation_bindings,
+        program_bindings=manifest.program_bindings,
+        resource_closure=manifest.resource_closure,
+    )
     if (
         manifest.content_digest != rev.content_digest
         or manifest.content_digest != expected

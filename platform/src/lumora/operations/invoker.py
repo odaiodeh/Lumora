@@ -25,7 +25,7 @@ from lumora.operations.errors import (
 from lumora.operations.mediation import ExecutionPlacement, MediationGate
 from lumora.operations.taint import TaintRedactor, taint_attempt_host_ports
 from lumora.resources.builder import ResourceDagBuilder
-from lumora.resources.errors import ResourceDagError
+from lumora.resources.errors import ResourceDagError, format_validation_error
 from lumora.resources.store import ResourceStore, SavedResource
 from lumora.sdk import (
     BudgetReport,
@@ -113,13 +113,8 @@ class OperationInvoker:
         try:
             cfg = cfg_model.model_validate(config)
         except ValidationError as exc:
-            details = "; ".join(
-                f"{'.'.join(str(s) for s in e.get('loc', ())) or '<root>'}: "
-                f"{e.get('msg', 'invalid')} ({e.get('type', 'error')})"
-                for e in exc.errors(include_url=False, include_input=False)
-            )
             raise OperationValidationError(
-                f"Invalid configuration for operation {operation_key!r}: {details}"
+                format_validation_error(f"operation {operation_key}", exc)
             ) from None
         effective_cfg: dict[str, JsonValue] = cfg.model_dump(mode="json")
         shape = self._catalog.evaluate_shape(operation_key, effective_cfg)
@@ -151,7 +146,7 @@ class OperationInvoker:
                 return input_model.model_validate(raw_input)
             except ValidationError as exc:
                 raise OperationValidationError(
-                    f"Operation {operation_key!r} input failed contract validation: {exc}"
+                    format_validation_error(f"operation {operation_key} input", exc)
                 ) from None
         return raw_input
 

@@ -29,7 +29,11 @@ from lumora.programs.errors import (
     ProgramValidationError,
     format_validation_error,
 )
-from lumora.programs.occurrences import OccurrenceRecorder, StepOccurrenceStatus
+from lumora.programs.occurrences import (
+    OccurrenceRecorder,
+    OccurrenceRegistry,
+    StepOccurrenceStatus,
+)
 from lumora.programs.ports import ExecutionBudgetHook
 from lumora.programs.store import ProgramStore, require_owned_revision
 from lumora.sdk import (
@@ -62,6 +66,8 @@ class LocalProgramRuntime:
         environment_bindings: Mapping[str, str] | None = None,
         blob_store: BlobStore | None = None,
         budget_hook: ExecutionBudgetHook | None = None,
+        occurrence_registry: OccurrenceRegistry | None = None,
+        occurrence_owner_id: str | None = None,
         clock_ms: Callable[[], int] | None = None,
         max_depth: int = 16,
         depth: int = 0,
@@ -80,12 +86,18 @@ class LocalProgramRuntime:
         self._environment_bindings = dict(environment_bindings or {})
         self._blob_store: BlobStore = blob_store if blob_store is not None else InMemoryBlobStore()
         self._budget_hook = budget_hook
+        self._occurrence_registry = occurrence_registry
+        self._occurrence_owner_id = occurrence_owner_id or owner_id
         self._clock_ms = clock_ms or (lambda: int(time.time() * 1000))
         self._max_depth = max_depth
         self._depth = depth
         self._call_seq = 0
         self._events: list[dict[str, JsonValue]] = []
         self._occurrences = OccurrenceRecorder(self._execution_id)
+        if self._occurrence_registry is not None:
+            self._occurrence_registry.register(
+                self._execution_id, self._occurrence_owner_id, self._occurrences
+            )
         self._children: dict[str, LocalProgramRuntime] = {}
 
     @property
@@ -151,44 +163,37 @@ class LocalProgramRuntime:
             ) from None
         return result.model_dump(mode="json") if isinstance(result, BaseModel) else result
 
+    def _finish_occurrence(
+        self, occ_key: str, call_key: str, status: StepOccurrenceStatus,
+        *, child_id: str | None = None, error: str | None = None,
+    ) -> None:
+        self._occurrences.record_finish(
+            occurrence_key=occ_key, call_key=call_key, status=status,
+            finished_epoch_ms=self.now_epoch_ms(), child_execution_id=child_id,
+            error_message=error[:512] if error else None,
+        )
+
     async def _run_tracked(
-        self,
-        *,
-        occ_key: str,
-        call_key: str,
-        coro: Any,
-        child_execution_id: str | None = None,
+        self, *, occ_key: str, call_key: str, coro: Any, child_execution_id: str | None = None
     ) -> JsonValue:
         try:
             out = await coro
-            self._occurrences.record_finish(
-                occurrence_key=occ_key,
-                call_key=call_key,
-                status=StepOccurrenceStatus.COMPLETED,
-                finished_epoch_ms=self.now_epoch_ms(),
-                child_execution_id=child_execution_id,
-            )
-            return out
         except asyncio.CancelledError:
-            self._occurrences.record_finish(
-                occurrence_key=occ_key,
-                call_key=call_key,
-                status=StepOccurrenceStatus.CANCELLED,
-                finished_epoch_ms=self.now_epoch_ms(),
-                child_execution_id=child_execution_id,
+            self._finish_occurrence(
+                occ_key, call_key, StepOccurrenceStatus.CANCELLED, child_id=child_execution_id
             )
             raise
         except Exception as exc:
-            err_msg = format_validation_error(exc) if isinstance(exc, ValidationError) else str(exc)
-            self._occurrences.record_finish(
-                occurrence_key=occ_key,
-                call_key=call_key,
-                status=StepOccurrenceStatus.FAILED,
-                finished_epoch_ms=self.now_epoch_ms(),
-                child_execution_id=child_execution_id,
-                error_message=err_msg[:512],
+            err = format_validation_error(exc) if isinstance(exc, ValidationError) else str(exc)
+            self._finish_occurrence(
+                occ_key, call_key, StepOccurrenceStatus.FAILED,
+                child_id=child_execution_id, error=err,
             )
             raise
+        self._finish_occurrence(
+            occ_key, call_key, StepOccurrenceStatus.COMPLETED, child_id=child_execution_id
+        )
+        return out
 
     async def _invoke_operation(
         self,
@@ -199,6 +204,7 @@ class LocalProgramRuntime:
         occ_key: str,
         call_key: str,
         timeout_seconds: float | None,
+        budget_cap_microusd: int | None = None,
     ) -> JsonValue:
         desc = self._catalog.operation(binding.operation_key)
         shape = self._catalog.evaluate_shape(binding.operation_key, binding.config)
@@ -214,6 +220,13 @@ class LocalProgramRuntime:
             call_key=call_key,
         )
         adapted_in = adapt_slot_input(self._catalog, adapter, input_dict)
+        call_budget_hook = (
+            await self._budget_hook.with_call_cap(
+                scope_key=f"op:{call_key}", max_cost_microusd=budget_cap_microusd
+            )
+            if self._budget_hook is not None and budget_cap_microusd is not None
+            else self._budget_hook
+        )
         self._occurrences.record_start(
             occurrence_key=occ_key,
             call_key=call_key,
@@ -222,25 +235,15 @@ class LocalProgramRuntime:
             started_epoch_ms=self.now_epoch_ms(),
         )
         op_coro = run_local_operation_loop(
-            catalog=self._catalog,
-            invoker=self._invoker,
-            binding=binding,
-            input_dict=adapted_in,
-            root_execution_id=self._root_execution_id,
-            execution_id=self._execution_id,
-            owner_id=self._owner_id,
-            occ_key=occ_key,
-            call_key=call_key,
-            placement=placement,
-            host_ports=self._host_ports,
-            approval_handler=self._approval_handler,
-            sleep_fn=self.sleep,
-            events_sink=self._events,
-            timeout_seconds=timeout_seconds,
-            budget_hook=self._budget_hook,
+            catalog=self._catalog, invoker=self._invoker, binding=binding, input_dict=adapted_in,
+            root_execution_id=self._root_execution_id, execution_id=self._execution_id,
+            owner_id=self._owner_id, occ_key=occ_key, call_key=call_key, placement=placement,
+            host_ports=self._host_ports, approval_handler=self._approval_handler,
+            sleep_fn=self.sleep, events_sink=self._events, timeout_seconds=timeout_seconds,
+            budget_hook=call_budget_hook,
         )
-        if self._budget_hook is not None:
-            async with self._budget_hook.track_task():
+        if call_budget_hook is not None:
+            async with call_budget_hook.track_task():
                 raw_out = await self._run_tracked(occ_key=occ_key, call_key=call_key, coro=op_coro)
         else:
             raw_out = await self._run_tracked(occ_key=occ_key, call_key=call_key, coro=op_coro)
@@ -256,7 +259,8 @@ class LocalProgramRuntime:
                 dict(binding.inline_config),
                 binding.inline_coordinator_key,
             )
-        assert binding.program_id is not None and binding.revision is not None
+        if binding.program_id is None or binding.revision is None:
+            raise ProgramValidationError("ProgramBinding must specify program_id and revision")
         if self._program_store is None:
             raise ProgramValidationError(
                 "Pinned ProgramBinding requires a ProgramStore on ProgramRuntime"
@@ -268,6 +272,35 @@ class LocalProgramRuntime:
             owner_id=self._owner_id,
         )
         return rev.coordinator_key, dict(rev.config), f"{rev.program_id}@{rev.revision}"
+
+    def _create_child_runtime(
+        self,
+        *,
+        child_exec_id: str,
+        imported_envs: Mapping[str, str],
+        child_budget_hook: ExecutionBudgetHook | None,
+    ) -> LocalProgramRuntime:
+        child_rt = LocalProgramRuntime(
+            self._catalog,
+            self._invoker,
+            owner_id=self._owner_id,
+            program_store=self._program_store,
+            execution_id=child_exec_id,
+            root_execution_id=self._root_execution_id,
+            placement=self._placement,
+            host_ports=self._host_ports,
+            approval_handler=self._approval_handler,
+            environment_bindings=imported_envs,
+            blob_store=self._blob_store,
+            budget_hook=child_budget_hook,
+            occurrence_registry=self._occurrence_registry,
+            occurrence_owner_id=self._occurrence_owner_id,
+            clock_ms=self._clock_ms,
+            max_depth=self._max_depth,
+            depth=self._depth + 1,
+        )
+        self._children[child_exec_id] = child_rt
+        return child_rt
 
     async def start_child(
         self,
@@ -302,24 +335,19 @@ class LocalProgramRuntime:
             if self._budget_hook is not None
             else None
         )
-        child_rt = LocalProgramRuntime(
-            self._catalog,
-            self._invoker,
-            owner_id=self._owner_id,
-            program_store=self._program_store,
-            execution_id=child_exec_id,
-            root_execution_id=self._root_execution_id,
-            placement=self._placement,
-            host_ports=self._host_ports,
-            approval_handler=self._approval_handler,
-            environment_bindings=imported_envs,
-            blob_store=self._blob_store,
-            budget_hook=child_budget_hook,
-            clock_ms=self._clock_ms,
-            max_depth=self._max_depth,
-            depth=self._depth + 1,
+        if (
+            child_budget_hook is not None
+            and options is not None
+            and options.budget_cap_microusd is not None
+        ):
+            child_budget_hook = await child_budget_hook.with_call_cap(
+                scope_key=f"child:{call_key}", max_cost_microusd=options.budget_cap_microusd
+            )
+        child_rt = self._create_child_runtime(
+            child_exec_id=child_exec_id,
+            imported_envs=imported_envs,
+            child_budget_hook=child_budget_hook,
         )
-        self._children[child_exec_id] = child_rt
         self._occurrences.record_start(
             occurrence_key=occ_key,
             call_key=call_key,
@@ -346,13 +374,9 @@ class LocalProgramRuntime:
             return adapt_slot_output(self._catalog, adapter, out)
 
         def _mark_cancelled(reason: str) -> None:
-            self._occurrences.record_finish(
-                occurrence_key=occ_key,
-                call_key=call_key,
-                status=StepOccurrenceStatus.CANCELLED,
-                finished_epoch_ms=self.now_epoch_ms(),
-                child_execution_id=child_exec_id,
-                error_message=reason[:512] if reason else None,
+            self._finish_occurrence(
+                occ_key, call_key, StepOccurrenceStatus.CANCELLED,
+                child_id=child_exec_id, error=reason or None,
             )
 
         task = asyncio.create_task(_execute_and_adapt())
@@ -387,6 +411,7 @@ class LocalProgramRuntime:
             occ_key=occ_key,
             call_key=call_key,
             timeout_seconds=timeout,
+            budget_cap_microusd=options.budget_cap_microusd if options else None,
         )
 
     async def emit_event(

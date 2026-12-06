@@ -52,6 +52,27 @@ async def _default_exec_runner(cmd: tuple[str, ...], timeout_seconds: float) -> 
     )
 
 
+def _write_ephemeral_key(private_key: str) -> Path:
+    fd, raw_path = tempfile.mkstemp(prefix="lumora-ssh-", suffix=".key")
+    key_path = Path(raw_path)
+    try:
+        os.fchmod(fd, 0o600)
+        os.write(fd, (private_key.rstrip("\n") + "\n").encode("utf-8"))
+    except BaseException:
+        os.close(fd)
+        key_path.unlink(missing_ok=True)
+        raise
+    os.close(fd)
+    return key_path
+
+
+def _unlink_ephemeral_key(key_path: Path) -> None:
+    try:
+        key_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 class SubprocessSshTransport:
     """Bounded, DNS-pinned SshTransport implementing lumora.sdk.SshTransport.
 
@@ -152,21 +173,11 @@ class SubprocessSshTransport:
             if self._known_hosts_file:
                 cmd.extend(["-o", f"UserKnownHostsFile={self._known_hosts_file}"])
             if private_key:
-                fd, raw_path = tempfile.mkstemp(prefix="lumora-ssh-", suffix=".key")
-                # Assign key_path IMMEDIATELY so any failure in fchmod/write/close still unlinks it.
-                key_path = Path(raw_path)
-                try:
-                    os.fchmod(fd, 0o600)
-                    os.write(fd, (private_key.rstrip("\n") + "\n").encode("utf-8"))
-                finally:
-                    os.close(fd)
+                key_path = await asyncio.to_thread(_write_ephemeral_key, private_key)
                 cmd.extend(["-i", str(key_path), "-o", "IdentitiesOnly=yes"])
             remote_command = shlex.join(argv)
             cmd.extend([f"{username}@{pinned_target}", "--", remote_command])
             return await self._runner(tuple(cmd), timeout_seconds)
         finally:
             if key_path is not None:
-                try:
-                    key_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                await asyncio.to_thread(_unlink_ephemeral_key, key_path)

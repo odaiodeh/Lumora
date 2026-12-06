@@ -41,6 +41,13 @@ from lumora.services.verification.service import VerificationService
 type Authenticator = Callable[[Request], Awaitable[Identity]]
 type OccurrenceLookup = Callable[..., Awaitable[OccurrenceCursorPage | None]]
 
+DEFAULT_TENANT_ID = "default"
+
+
+def owner_key(caller: Identity) -> str:
+    """Canonical owner key distinguishing users from teams with identical IDs."""
+    return f"{caller.type.value}:{caller.id}"
+
 
 @dataclass(frozen=True)
 class HttpServices:

@@ -29,7 +29,13 @@ from lumora.admissions.subscriptions import (
     TriggerDispatchResult,
     UpdateSubscriptionRequest,
 )
-from lumora.api.dependencies import HttpServices, authenticated, get_services
+from lumora.api.dependencies import (
+    DEFAULT_TENANT_ID,
+    HttpServices,
+    authenticated,
+    get_services,
+    owner_key,
+)
 from lumora.budgets import BudgetExceededError, DeadlineExceededError, ExecutionBudgetSpec
 from lumora.connections import (
     ConnectionAccessError,
@@ -43,8 +49,6 @@ from lumora.executions.domain.budgets import WorkLimits
 from lumora.operations import ExecutionPlacement
 from lumora.policy import PolicyDeniedError
 from lumora.services.identity.domain import Identity
-
-DEFAULT_TENANT_ID = "default"
 
 
 class CreateSubscriptionHttpRequest(BaseModel):
@@ -88,10 +92,6 @@ class TriggerDispatchHttpRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     event_id: str = Field(min_length=1, max_length=128)
     payload: dict[str, JsonValue] = Field(default_factory=dict)
-
-
-def _owner_key(caller: Identity) -> str:
-    return f"{caller.type.value}:{caller.id}"
 
 
 def _translate_error(exc: Exception) -> HTTPException:
@@ -161,7 +161,7 @@ async def create_subscription(
     response.headers["Cache-Control"] = "no-store"
     req = CreateSubscriptionRequest(
         tenant_id=DEFAULT_TENANT_ID,
-        owner_id=_owner_key(caller),
+        owner_id=owner_key(caller),
         name=body.name,
         event_source=body.event_source,
         program_id=body.program_id,
@@ -187,7 +187,7 @@ async def list_subscriptions(
     subscriptions: SubSvc,
 ) -> list[SubscriptionPublicView]:
     items = await subscriptions.list_by_owner(
-        tenant_id=DEFAULT_TENANT_ID, owner_id=_owner_key(caller)
+        tenant_id=DEFAULT_TENANT_ID, owner_id=owner_key(caller)
     )
     return [item.to_public_view() for item in items]
 
@@ -200,7 +200,7 @@ async def get_subscription(
 ) -> SubscriptionPublicView:
     try:
         item = await subscriptions.get(
-            subscription_id, tenant_id=DEFAULT_TENANT_ID, owner_id=_owner_key(caller)
+            subscription_id, tenant_id=DEFAULT_TENANT_ID, owner_id=owner_key(caller)
         )
         return item.to_public_view()
     except Exception as exc:
@@ -232,7 +232,7 @@ async def update_subscription(
         updated = await subscriptions.update(
             subscription_id,
             tenant_id=DEFAULT_TENANT_ID,
-            owner_id=_owner_key(caller),
+            owner_id=owner_key(caller),
             patch=patch,
         )
         return updated.to_public_view()
@@ -251,7 +251,7 @@ async def update_subscription_status(
         updated = await subscriptions.set_status(
             subscription_id,
             tenant_id=DEFAULT_TENANT_ID,
-            owner_id=_owner_key(caller),
+            owner_id=owner_key(caller),
             status=body.status,
             expected_version=body.expected_version,
         )
@@ -271,7 +271,7 @@ async def delete_subscription(
         await subscriptions.delete(
             subscription_id,
             tenant_id=DEFAULT_TENANT_ID,
-            owner_id=_owner_key(caller),
+            owner_id=owner_key(caller),
             expected_version=expected_version,
         )
         return Response(status_code=204)
@@ -291,7 +291,7 @@ async def dispatch_subscription_trigger(
     response.headers["Cache-Control"] = "no-store"
     try:
         await subscriptions.get(
-            subscription_id, tenant_id=DEFAULT_TENANT_ID, owner_id=_owner_key(caller)
+            subscription_id, tenant_id=DEFAULT_TENANT_ID, owner_id=owner_key(caller)
         )
         return await subscriptions.dispatch_trigger(
             subscription_id,

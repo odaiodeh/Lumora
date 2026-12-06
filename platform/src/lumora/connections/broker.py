@@ -104,7 +104,8 @@ class CredentialBroker:
         """Mint a fresh access token using single-flight lock + CAS rotation fencing (S-04)."""
         if remote_execution:
             raise RemoteConnectionPolicyDeniedError(
-                "Remote Connection use is policy-denied until M6 Zero-Vault AttemptGateway"
+                "Direct OAuth token minting is forbidden for remote executions; "
+                "use AttemptGateway Egress Auth Proxy (S-04)"
             )
         conn = await self._load_and_validate(
             connection_id,

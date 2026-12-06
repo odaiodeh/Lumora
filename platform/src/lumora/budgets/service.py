@@ -1,6 +1,7 @@
 """Ledger-backed BudgetPort and ExecutionBudgetHook bridging DP7 budgets to DP5 runtime."""
 
 import asyncio
+import hashlib
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -13,6 +14,7 @@ from lumora.budgets.errors import (
     DeadlineExceededError,
 )
 from lumora.budgets.models import (
+    BudgetScope,
     BudgetScopeChain,
     LedgerEntryKey,
     LedgerEntryStatus,
@@ -188,7 +190,9 @@ class LedgerBudgetHook:
         if chain.deadline_epoch_ms is not None:
             rem_ms = chain.deadline_epoch_ms - self._clock_ms()
             self._tracker = MonotonicDeadlineTracker(
-                remaining_ms=max(0, rem_ms), monotonic=self._monotonic
+                remaining_ms=max(0, rem_ms),
+                monotonic=self._monotonic,
+                clock_ms=clock_ms,
             )
 
     @property
@@ -299,6 +303,14 @@ class LedgerBudgetHook:
             actual_tokens=actual_tokens,
             dispatch_phase=dispatch_phase,
         )
+        for scope_id in self._chain.scope_ids:
+            snap = await self._ledger.get_scope(self._chain.root_execution_id, scope_id)
+            if (
+                snap is not None
+                and snap.exhausted
+                and snap.scope.exhaustion_mode is BudgetExhaustionMode.FAIL_FAST
+            ):
+                await self._trigger_fail_fast(scope_id)
 
     async def reconcile_hold(
         self,
@@ -321,9 +333,40 @@ class LedgerBudgetHook:
 
     def for_child(self, child_execution_id: str) -> LedgerBudgetHook:
         child_chain = self._child_chains.get(child_execution_id, self._chain)
+        return self._derive_hook(child_chain)
+
+    async def with_call_cap(
+        self,
+        *,
+        scope_key: str,
+        max_cost_microusd: int,
+    ) -> LedgerBudgetHook:
+        """Attach a monotonically narrowed child cost scope for one call or child subtree."""
+        cap = require_exact_nonneg_int(max_cost_microusd, label="budget_cap_microusd")
+        parent_scope_id = self._chain.scope_ids[-1]
+        parent_snap = await self._ledger.get_scope(self._chain.root_execution_id, parent_scope_id)
+        mode = (
+            parent_snap.scope.exhaustion_mode
+            if parent_snap is not None
+            else BudgetExhaustionMode.FAIL_FAST
+        )
+        raw_id = f"{self._chain.root_execution_id}:{parent_scope_id}:{scope_key}"
+        scope_id = f"cap_{hashlib.sha256(raw_id.encode('utf-8')).hexdigest()[:16]}"
+        scope = BudgetScope(
+            scope_id=scope_id,
+            root_execution_id=self._chain.root_execution_id,
+            parent_scope_id=parent_scope_id,
+            max_cost_microusd=cap,
+            deadline_epoch_ms=self._chain.deadline_epoch_ms,
+            exhaustion_mode=mode,
+        )
+        narrowed_chain = await self._ledger.attach_child_scope(scope, parent_chain=self._chain)
+        return self._derive_hook(narrowed_chain)
+
+    def _derive_hook(self, chain: BudgetScopeChain) -> LedgerBudgetHook:
         return LedgerBudgetHook(
             ledger=self._ledger,
-            chain=child_chain,
+            chain=chain,
             default_estimate_microusd=self._est_cost,
             default_estimate_tokens=self._est_tokens,
             child_chains=self._child_chains,

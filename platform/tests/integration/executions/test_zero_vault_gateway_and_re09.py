@@ -69,6 +69,7 @@ from lumora.programs.revisions.publisher import ProgramPublishService
 from lumora.resources.adapters.http_pool import DestinationPolicy, HttpxClientPool
 from lumora.resources.adapters.mongo_store import MongoResourceStore
 from lumora.resources.adapters.secret_cipher import FernetSecretCipher
+from lumora.resources.builder import ResourceDagBuilder
 from lumora.resources.library import ResourceLibraryService
 from lumora.resources.probe import ResourceProbeService
 from lumora.services.access.adapters.mongo.artifact_workflow_access import (
@@ -140,6 +141,7 @@ async def _build_zero_vault_mongo_redis_stack(tmp_path: Path) -> AsyncIterator[_
                 catalog=catalog,
                 store=res_store,
                 cipher=cipher,
+                dag_builder=ResourceDagBuilder(catalog, res_store, cipher=cipher),
                 library=ResourceLibraryService(catalog, res_store, cipher=cipher),
                 probe=ResourceProbeService(catalog, res_store, cipher=cipher),
                 http_pool=http_pool,

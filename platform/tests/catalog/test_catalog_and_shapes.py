@@ -6,7 +6,7 @@ from typing import Annotated, Protocol
 from uuid import uuid4
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from lumora.catalog import (
     AdapterResolutionError,
@@ -451,3 +451,37 @@ def get_contract_metadata_dict(key: str, *, refines: str | None = None):
         input_schema={"type": "object"},
         output_schema={"type": "object"},
     )
+
+
+def test_plugin_to_manifest_preserves_resource_host_ports():
+    from lumora.catalog.introspection import plugin_to_manifest
+    from lumora.sdk import ConnectionTokenPort, SshTransport, get_host_port_metadata, port
+
+    @port("cat.hp_port@1")
+    class _HpPort(Protocol):
+        pass
+
+    class _HpResCfg(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        host: str = "example.com"
+
+    @resource_type(
+        "cat.hp_res@1",
+        provides=_HpPort,
+        config=_HpResCfg,
+        host_ports=(SshTransport, ConnectionTokenPort),
+    )
+    class _HpRes:
+        @staticmethod
+        def build(cfg: _HpResCfg):
+            del cfg
+            return object()
+
+    manifest = plugin_to_manifest(
+        Plugin(key="cat.hp_plugin", version="1.0.0", ports=(_HpPort,), resources=(_HpRes,))
+    )
+    expected = (
+        get_host_port_metadata(SshTransport).key,
+        get_host_port_metadata(ConnectionTokenPort).key,
+    )
+    assert manifest.resources[0].host_ports == expected

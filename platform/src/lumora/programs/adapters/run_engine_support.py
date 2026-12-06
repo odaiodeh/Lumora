@@ -23,9 +23,8 @@ from lumora.operations.delivery import DeliveryAction, evaluate_delivery_failure
 from lumora.operations.errors import (
     OperationExecutionError,
     OperationOutcomeUnknownError,
-    OperationReconciliationError,
 )
-from lumora.programs.call_support import adapt_slot_output
+from lumora.programs.call_support import adapt_slot_output, finalize_reconcile_result
 from lumora.programs.occurrences import StepOccurrenceStatus
 from lumora.programs.ports import ExecutionBudgetHook
 from lumora.sdk import (
@@ -33,7 +32,6 @@ from lumora.sdk import (
     Effects,
     ExecutionFailure,
     FailureKind,
-    ReconcileOutcome,
     RetryPolicy,
 )
 
@@ -108,14 +106,22 @@ class TrackedChildHandle:
         )
 
 
+def _is_attempt_result_envelope(value: Mapping[str, Any]) -> bool:
+    return (
+        "output" in value
+        and isinstance(value.get("contract_key"), str)
+        and isinstance(value.get("usage"), list)
+    )
+
+
 def _extract_worker_usage(outcome: InvocationOutcome) -> tuple[JsonValue, int, int]:
-    """Extract authoritative worker cost/token usage receipt from an InvocationOutcome."""
+    """Extract authoritative worker cost/token usage receipt and unwrap OperationAttemptResult."""
     value = outcome.value
     usage_map: Mapping[str, Any] | None = None
     if isinstance(value, Mapping) and isinstance(value.get("_lumora_budget_usage"), Mapping):
         usage_map = value["_lumora_budget_usage"]
         value = {k: v for k, v in value.items() if k != "_lumora_budget_usage"}
-    elif isinstance(value, Mapping) and isinstance(value.get("usage"), list):
+    elif isinstance(value, Mapping) and _is_attempt_result_envelope(value):
         total_cost = 0
         total_tokens = 0
         for item in value["usage"]:
@@ -124,7 +130,7 @@ def _extract_worker_usage(outcome: InvocationOutcome) -> tuple[JsonValue, int, i
                 total_tokens += max(0, int(item.get("input_tokens", 0) or 0)) + max(
                     0, int(item.get("output_tokens", 0) or 0)
                 )
-        return value, total_cost, total_tokens
+        return value["output"], total_cost, total_tokens
     else:
         meta = getattr(outcome, "metadata", None)
         if isinstance(meta, Mapping) and isinstance(meta.get("budget_usage"), Mapping):
@@ -219,31 +225,14 @@ async def _reconcile_durable_attempt(
     budget_hook: ExecutionBudgetHook | None,
 ) -> JsonValue:
     rec = await reconcile_fn(attempt)
-    if rec.outcome is ReconcileOutcome.SUCCEEDED:
-        if budget_hook is not None and (
-            rec.actual_cost_microusd is not None or rec.actual_tokens is not None
-        ):
-            await budget_hook.reconcile_hold(
-                execution_id=run_id,
-                call_key=call_key,
-                attempt=attempt,
-                actual_cost_microusd=(
-                    int(rec.actual_cost_microusd) if rec.actual_cost_microusd is not None else None
-                ),
-                actual_tokens=int(rec.actual_tokens) if rec.actual_tokens is not None else None,
-                receipt_id=f"reconcile:{run_id}:{call_key}:{attempt}",
-            )
-        return rec.output
-    if rec.outcome is ReconcileOutcome.FAILED:
-        raise OperationReconciliationError(
-            ExecutionFailure(
-                kind=FailureKind.EXECUTION_ERROR,
-                message=rec.message or original_failure.message,
-                dispatch_phase=DispatchPhase.DISPATCHED,
-                retryable=False,
-            )
-        )
-    raise OperationOutcomeUnknownError(original_failure)
+    return await finalize_reconcile_result(
+        rec,
+        original_failure=original_failure,
+        budget_hook=budget_hook,
+        execution_id=run_id,
+        call_key=call_key,
+        attempt=attempt,
+    )
 
 
 async def _settle_durable_failure(

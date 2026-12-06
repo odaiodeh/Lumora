@@ -6,7 +6,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from lumora.api.dependencies import HttpServices, authenticated, get_services
+from lumora.api.dependencies import (
+    DEFAULT_TENANT_ID,
+    HttpServices,
+    authenticated,
+    get_services,
+    owner_key,
+)
 from lumora.connections import (
     ConnectionAccessError,
     ConnectionGrantMismatchError,
@@ -26,8 +32,6 @@ from lumora.connections import (
 )
 from lumora.services.identity.domain import Identity
 
-DEFAULT_TENANT_ID = "default"
-
 
 class StartOAuthRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -41,10 +45,6 @@ class CompleteOAuthRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     state: str = Field(min_length=16)
     code: str = Field(min_length=1)
-
-
-def _owner_key(caller: Identity) -> str:
-    return f"{caller.type.value}:{caller.id}"
 
 
 def _translate_error(exc: Exception) -> HTTPException:
@@ -100,7 +100,7 @@ async def list_my_connections(
     return list(
         await connections.list_connections(
             tenant_id=DEFAULT_TENANT_ID,
-            owner_id=_owner_key(caller),
+            owner_id=owner_key(caller),
             provider_key=provider_key,
         )
     )
@@ -117,7 +117,7 @@ async def start_oauth_connection(
     try:
         return await connections.start_authorization(
             tenant_id=DEFAULT_TENANT_ID,
-            owner_id=_owner_key(caller),
+            owner_id=owner_key(caller),
             provider_key=body.provider_key,
             display_name=body.display_name,
             scopes=body.scopes,
@@ -138,7 +138,7 @@ async def complete_oauth_connection(
     try:
         return await connections.complete_authorization(
             tenant_id=DEFAULT_TENANT_ID,
-            owner_id=_owner_key(caller),
+            owner_id=owner_key(caller),
             state=body.state,
             code=body.code,
         )
@@ -154,7 +154,7 @@ async def get_my_connection(
 ) -> ConnectionPublicView:
     try:
         return await connections.get_connection(
-            connection_id, tenant_id=DEFAULT_TENANT_ID, owner_id=_owner_key(caller)
+            connection_id, tenant_id=DEFAULT_TENANT_ID, owner_id=owner_key(caller)
         )
     except Exception as exc:
         raise _translate_error(exc) from None
@@ -168,7 +168,7 @@ async def revoke_my_connection(
 ) -> ConnectionPublicView:
     try:
         return await connections.revoke_connection(
-            connection_id, tenant_id=DEFAULT_TENANT_ID, owner_id=_owner_key(caller)
+            connection_id, tenant_id=DEFAULT_TENANT_ID, owner_id=owner_key(caller)
         )
     except Exception as exc:
         raise _translate_error(exc) from None
@@ -182,7 +182,7 @@ async def delete_my_connection(
 ) -> Response:
     try:
         await connections.delete_connection(
-            connection_id, tenant_id=DEFAULT_TENANT_ID, owner_id=_owner_key(caller)
+            connection_id, tenant_id=DEFAULT_TENANT_ID, owner_id=owner_key(caller)
         )
     except Exception as exc:
         raise _translate_error(exc) from None

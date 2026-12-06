@@ -7,9 +7,9 @@ from collections.abc import Mapping
 from typing import Literal
 from uuid import UUID
 
-from pydantic import Field, JsonValue, StrictInt
+from pydantic import Field, JsonValue, StrictInt, ValidationError
 
-from lumora.admissions.errors import AdmissionDeniedError
+from lumora.admissions.errors import AdmissionDeniedError, AdmissionValidationError
 from lumora.budgets.models import BudgetScopeChain, ExecutionBudgetSpec
 from lumora.connections.models import PinnedConnectionGrant
 from lumora.executions.domain.budgets import WorkLimits
@@ -82,21 +82,41 @@ def extract_connection_requirement(
 ) -> tuple[ConnectionRequirement, UUID | None] | None:
     """Declaratively extract an Auth Connector ConnectionRequirement without plugin code."""
     provider_key = config.get("provider_key")
+    if provider_key is None:
+        return None
     principal_mode = config.get("principal_mode")
     if not isinstance(provider_key, str) or not isinstance(principal_mode, str):
-        return None
+        raise AdmissionValidationError(
+            "Auth resource config with provider_key must provide string provider_key and "
+            "principal_mode"
+        )
     raw_scopes = config.get("required_scopes", ())
     if not isinstance(raw_scopes, (list, tuple)) or not all(
         isinstance(s, str) for s in raw_scopes
     ):
-        return None
-    req = ConnectionRequirement(
-        provider_key=provider_key,
-        principal_mode=PrincipalMode(principal_mode),
-        required_scopes=tuple(raw_scopes),
-    )
+        raise AdmissionValidationError("Auth resource required_scopes must be a list of strings")
+    try:
+        req = ConnectionRequirement(
+            provider_key=provider_key,
+            principal_mode=PrincipalMode(principal_mode),
+            required_scopes=tuple(raw_scopes),
+        )
+    except (ValueError, ValidationError) as exc:
+        raise AdmissionValidationError(
+            f"Invalid Auth resource ConnectionRequirement: {exc}"
+        ) from None
     raw_conn_id = config.get("connection_id")
-    explicit_id = UUID(raw_conn_id) if isinstance(raw_conn_id, str) and raw_conn_id else None
+    if raw_conn_id is None or raw_conn_id == "":
+        explicit_id = None
+    elif isinstance(raw_conn_id, str):
+        try:
+            explicit_id = UUID(raw_conn_id)
+        except ValueError as exc:
+            raise AdmissionValidationError(
+                f"Invalid Auth resource connection_id {raw_conn_id!r}"
+            ) from exc
+    else:
+        raise AdmissionValidationError("Auth resource connection_id must be a UUID string")
     return req, explicit_id
 
 

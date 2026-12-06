@@ -212,28 +212,19 @@ class GraphCoordinator:
 
             back_edge_headers: list[tuple[str, str]] = []
             for uid, occ_key, result in completed:
-                step = analyzed.steps_by_uid[uid]
-                state.record_step_result(uid, result, occurrence_key=occ_key, call_key=occ_key)
-                executed_occurrences.append(occ_key)
-                await state.apply_channel_writes(step.channel_writes, runtime)
-                await runtime.emit_event(
-                    {"step_uid": uid, "occurrence_key": occ_key},
-                    delivery=StreamDelivery.DURABLE,
-                    event_type="graph.step_completed",
+                back_edge_headers.extend(
+                    await _commit_step_completion(
+                        uid=uid,
+                        occ_key=occ_key,
+                        result=result,
+                        cfg=cfg,
+                        analyzed=analyzed,
+                        state=state,
+                        tracker=tracker,
+                        runtime=runtime,
+                        executed_occurrences=executed_occurrences,
+                    )
                 )
-                chosen, ended = await _select_next_targets(uid, cfg, analyzed, state, runtime)
-                all_possible = set(analyzed.successors[uid])
-                chosen_set = set(chosen)
-                for pruned in sorted(all_possible - chosen_set):
-                    if (uid, pruned) not in analyzed.back_edges:
-                        tracker.prune_edge(uid, pruned)
-                if ended:
-                    continue
-                for target in chosen:
-                    if (uid, target) in analyzed.back_edges:
-                        back_edge_headers.append((uid, target))
-                    else:
-                        tracker.activate_edge(uid, target)
 
             for _, header in back_edge_headers:
                 loop_nodes = analyzed.natural_loops[header]
@@ -252,6 +243,44 @@ class GraphCoordinator:
             values=state.values_snapshot,
             executed_occurrences=tuple(executed_occurrences),
         )
+
+
+async def _commit_step_completion(
+    *,
+    uid: str,
+    occ_key: str,
+    result: JsonValue,
+    cfg: GraphConfig,
+    analyzed: AnalyzedGraph,
+    state: GraphState,
+    tracker: _JoinTracker,
+    runtime: ProgramRuntime,
+    executed_occurrences: list[str],
+) -> list[tuple[str, str]]:
+    step = analyzed.steps_by_uid[uid]
+    await state.record_step_result_with_claim_check(
+        uid, result, occurrence_key=occ_key, call_key=occ_key, runtime=runtime
+    )
+    executed_occurrences.append(occ_key)
+    await state.apply_channel_writes(step.channel_writes, runtime)
+    await runtime.emit_event(
+        {"step_uid": uid, "occurrence_key": occ_key},
+        delivery=StreamDelivery.DURABLE,
+        event_type="graph.step_completed",
+    )
+    chosen, ended = await _select_next_targets(uid, cfg, analyzed, state, runtime)
+    for pruned in sorted(set(analyzed.successors[uid]) - set(chosen)):
+        if (uid, pruned) not in analyzed.back_edges:
+            tracker.prune_edge(uid, pruned)
+    if ended:
+        return []
+    back_edges: list[tuple[str, str]] = []
+    for target in chosen:
+        if (uid, target) in analyzed.back_edges:
+            back_edges.append((uid, target))
+        else:
+            tracker.activate_edge(uid, target)
+    return back_edges
 
 
 async def _select_next_targets(

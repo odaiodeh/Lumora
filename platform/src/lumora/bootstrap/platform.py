@@ -221,6 +221,7 @@ async def compose_platform(settings: PlatformSettings) -> AsyncIterator[HttpServ
             redis=redis_client,
             authorizer=sub_authorizer,
             policy_hook=admission_policy,
+            occurrence_registry=occurrence_registry,
             allow_remote_connections=True,
         )
         dp8 = await compose_v4_dp8(
@@ -257,6 +258,7 @@ async def compose_platform(settings: PlatformSettings) -> AsyncIterator[HttpServ
             gateway=dp9.attempt_gateway,
             envelope_provider=envelope_provider,
             budget_ledger=dp7.budget_ledger,
+            occurrence_registry=occurrence_registry,
         )
         resources.callback(remote_dispatcher.close)
 

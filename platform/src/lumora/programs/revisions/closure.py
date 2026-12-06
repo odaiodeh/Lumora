@@ -11,6 +11,7 @@ from referencing import Registry
 
 from lumora.catalog import Catalog, OperationDescriptor
 from lumora.catalog.compatibility import matches_slot_requires
+from lumora.programs.call_support import JSON_CONTRACT_KEY
 from lumora.programs.errors import (
     ProgramAccessError,
     ProgramValidationError,
@@ -72,7 +73,7 @@ def resolve_slot_adapter_key(
     label: str,
 ) -> str | None:
     """Validate contract compatibility and return the ContractAdapter key if needed."""
-    if required_contract is None or required_contract == "lumora.json@1":
+    if required_contract is None or required_contract == JSON_CONTRACT_KEY:
         return None
     if catalog.contract_satisfies(target_contract, required_contract):
         return None

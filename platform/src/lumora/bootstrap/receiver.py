@@ -376,8 +376,16 @@ async def invoke_zero_vault_from_run_engine(
     owner_id: str,
     occurrence_key: str | None = None,
     grant_connection_by_resource: dict[str, str] | None = None,
+    *,
+    placement_profile: str | None = None,
+    approval_policy: str | None = None,
+    call_key: str | None = None,
+    execution_id: str | None = None,
+    root_execution_id: str | None = None,
 ) -> dict[str, Any]:
     """Importable Run Engine receiver function executing strictly from RE-09 attempt_envelope."""
+    # Untrusted caller metadata is ignored; placement/identity come strictly from AttemptGateway.
+    del placement_profile, approval_policy, call_key, execution_id, root_execution_id
     grant_map = (
         {UUID(k): UUID(v) for k, v in grant_connection_by_resource.items()}
         if grant_connection_by_resource

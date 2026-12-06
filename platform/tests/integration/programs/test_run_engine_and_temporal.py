@@ -1,5 +1,6 @@
 """Integration & E2E tests for RunEngineProgramRuntime, LocalRunHost, and Temporal replay."""
 
+import inspect
 import uuid
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime
@@ -28,7 +29,9 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
+from lumora.bootstrap.receiver import invoke_zero_vault_from_run_engine
 from lumora.bootstrap.v4 import build_v4_catalog
+from lumora.operations import OperationAttemptResult, OperationOutcomeUnknownError
 from lumora.programs import (
     CallStep,
     GraphConfig,
@@ -43,7 +46,9 @@ from lumora.programs.adapters.run_engine import (
     PinnedOperationDelivery,
     RunEngineProgramRuntime,
 )
+from lumora.programs.adapters.run_engine_support import _extract_worker_usage
 from lumora.sdk import (
+    BudgetReport,
     Effects,
     OperationBinding,
     ProgramBinding,
@@ -251,3 +256,85 @@ async def test_local_and_temporal_replay_for_graph_and_python_nested_programs():
             await replayer.replay_workflow(history)
             replayed += 1
         assert replayed >= 5
+
+
+@pytest.mark.asyncio
+async def test_run_engine_reconcile_failure_and_zero_vault_worker_wire_contract():
+    # 1. _extract_worker_usage unwraps OperationAttemptResult.model_dump(mode='json').
+    wire = OperationAttemptResult(
+        contract_key="testing.json@1",
+        output={"data": {"x": 42}},
+        usage=(BudgetReport(cost_microusd=120, input_tokens=10, output_tokens=5),),
+    ).model_dump(mode="json")
+    unwrapped, cost, tokens = _extract_worker_usage(InvocationOutcome.from_value(wire))
+    assert unwrapped == {"data": {"x": 42}}
+    assert cost == 120 and tokens == 15
+
+    # 2. invoke_zero_vault_from_run_engine accepts all RunEngineProgramRuntime worker kwargs.
+    sig = inspect.signature(invoke_zero_vault_from_run_engine)
+    for kw in (
+        "operation_key",
+        "config",
+        "input_data",
+        "owner_id",
+        "occurrence_key",
+        "placement_profile",
+        "approval_policy",
+        "call_key",
+        "execution_id",
+        "root_execution_id",
+    ):
+        assert kw in sig.parameters
+
+    # 3. Failed reconcile outcome yields OperationOutcomeUnknownError (not ValidationError).
+    cat = _catalog_with_testing()
+    seen_reconcile_attempts: list[int] = []
+
+    class _FailingReconcileOps:
+        run_id = "re-fail-rec"
+
+        def now(self) -> datetime:
+            return datetime.now(UTC)
+
+        async def publish_snapshot(self, snap: Any) -> None:
+            pass
+
+        async def publish_event(self, name: str, data: Any) -> None:
+            pass
+
+        async def execute(self, req: Any, **kw: Any) -> Any:
+            if ":reconcile:" in req.invocation_id:
+                seen_reconcile_attempts.append(req.kwargs["attempt"])
+                return InvocationOutcome.from_failure(
+                    FailureDescriptor(
+                        origin=EngineFailureOrigin.INFRASTRUCTURE,
+                        error_type="ReconcileUnavailable",
+                        message="reconcile endpoint down",
+                        dispatch_phase=EngineDispatchPhase.DISPATCHED,
+                    )
+                )
+            raise InvocationInfrastructureError(
+                FailureDescriptor(
+                    origin=EngineFailureOrigin.INFRASTRUCTURE,
+                    error_type="LostConnection",
+                    message="lost",
+                    dispatch_phase=EngineDispatchPhase.DISPATCHED,
+                )
+            )
+
+    rt = RunEngineProgramRuntime(
+        _FailingReconcileOps(),  # type: ignore[arg-type]
+        catalog=cat,
+        owner_id="alice",
+        operation_worker=run_v4_operation_worker,
+        reconcile_worker=run_v4_reconcile_worker,
+        child_coordinator_entrypoint=run_v4_program_coordinator,
+        pinned_operation_delivery={
+            "testing.echo@1": PinnedOperationDelivery(
+                effects=Effects.RECONCILABLE, supports_reconcile=True
+            )
+        },
+    )
+    with pytest.raises(OperationOutcomeUnknownError):
+        await rt.invoke(OperationBinding(operation_key="testing.echo@1"), {"data": {"k": 1}})
+    assert seen_reconcile_attempts == [1]

@@ -1,5 +1,6 @@
 """Run Engine ProgramRuntime adapter over CoordinationOperations (no external graph engine)."""
 
+import asyncio
 import inspect
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -26,6 +27,7 @@ from lumora.programs.call_support import (
 )
 from lumora.programs.errors import (
     ProgramAccessError,
+    ProgramExecutionError,
     ProgramValidationError,
     format_validation_error,
 )
@@ -38,6 +40,7 @@ from lumora.sdk import (
     ProgramBinding,
     ProgramCallOptions,
     ProgramSlot,
+    ReconcileOutcome,
     ReconcileResult,
     RetryPolicy,
     Slot,
@@ -163,14 +166,40 @@ class RunEngineProgramRuntime:
             req = InvocationRequest.create(
                 worker,
                 invocation_id=f"{self._ops.run_id}:{call_key}:reconcile:{attempt}",
-                kwargs=worker_kwargs,
+                kwargs={**worker_kwargs, "attempt": attempt},
                 max_attempts=1,
             )
             outcome = await self._ops.execute(req)
+            if not outcome.success:
+                msg = (
+                    outcome.failure.message
+                    if outcome.failure is not None
+                    else "Reconcile worker failed"
+                )
+                return ReconcileResult(outcome=ReconcileOutcome.STILL_UNKNOWN, message=msg)
             val = outcome.value
             return val if isinstance(val, ReconcileResult) else ReconcileResult.model_validate(val)
 
         return _reconcile
+
+    async def _invoke_child_program(
+        self,
+        slot: Slot[Any] | CallBinding,
+        input_data: BaseModel | Mapping[str, JsonValue],
+        *,
+        options: ProgramCallOptions | None,
+    ) -> Any:
+        timeout = options.timeout_seconds if options else None
+        if self._budget_hook is not None:
+            timeout = self._budget_hook.remaining_timeout(timeout)
+        handle = await self.start_child(slot, input_data, options=options)  # type: ignore[arg-type]
+        if timeout is None:
+            return await handle.result()
+        try:
+            return await asyncio.wait_for(handle.result(), timeout=timeout)
+        except TimeoutError:
+            await handle.cancel(reason="Child program timed out")
+            raise ProgramExecutionError("Child program timed out") from None
 
     async def invoke(
         self,
@@ -181,10 +210,18 @@ class RunEngineProgramRuntime:
     ) -> Any:
         binding, slot_contract = unwrap_slot(slot)
         if isinstance(binding, ProgramBinding):
-            handle = await self.start_child(slot, input_data, options=options)  # type: ignore[arg-type]
-            return await handle.result()
-
+            return await self._invoke_child_program(slot, input_data, options=options)
+        timeout = options.timeout_seconds if options else None
         occ_key, call_key = self._next_keys(options)
+        call_budget_hook = (
+            await self._budget_hook.with_call_cap(
+                scope_key=f"op:{call_key}", max_cost_microusd=options.budget_cap_microusd
+            )
+            if self._budget_hook is not None
+            and options is not None
+            and options.budget_cap_microusd is not None
+            else self._budget_hook
+        )
         shape = self._catalog.evaluate_shape(binding.operation_key, binding.config)
         adapter = resolve_slot_adapter(
             self._catalog, target_contract=shape.contract_key, slot_contract=slot_contract
@@ -226,8 +263,8 @@ class RunEngineProgramRuntime:
                 retry_policy=binding.retry_policy,
                 reconcile_fn=reconcile_fn,
                 worker_kwargs=worker_kwargs,
-                requested_timeout=options.timeout_seconds if options else None,
-                budget_hook=self._budget_hook,
+                requested_timeout=timeout,
+                budget_hook=call_budget_hook,
             )
         except Exception as exc:
             err_msg = format_validation_error(exc) if isinstance(exc, ValidationError) else str(exc)
@@ -280,6 +317,8 @@ class RunEngineProgramRuntime:
         binding, slot_contract = unwrap_slot(slot)
         if not isinstance(binding, ProgramBinding):
             raise ProgramValidationError("start_child requires ProgramSlot or ProgramBinding")
+        if self._budget_hook is not None:
+            self._budget_hook.check_deadline()
         coord_key, coord_cfg, target_label = self._resolve_pinned_child(binding)
         coord_desc = self._catalog.coordinator(coord_key)
         adapter = resolve_slot_adapter(
@@ -288,7 +327,16 @@ class RunEngineProgramRuntime:
         adapted_in = adapt_slot_input(self._catalog, adapter, to_json_dict(input_data))
 
         occ_key, call_key = self._next_keys(options)
-        budget_chain = getattr(self._budget_hook, "chain", None)
+        effective_hook = self._budget_hook
+        if (
+            effective_hook is not None
+            and options is not None
+            and options.budget_cap_microusd is not None
+        ):
+            effective_hook = await effective_hook.with_call_cap(
+                scope_key=f"child:{call_key}", max_cost_microusd=options.budget_cap_microusd
+            )
+        budget_chain = getattr(effective_hook, "chain", None)
         child_input: dict[str, JsonValue] = {
             "coordinator_key": coord_key,
             "config": coord_cfg,

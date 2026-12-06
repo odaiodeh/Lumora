@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -89,19 +90,20 @@ class FileBlobStore:
 def is_blob_ref_payload(value: object) -> bool:
     """Return True if value is a serialized Claim-Check BlobArtifactRef envelope."""
     return (
-        isinstance(value, dict)
+        isinstance(value, Mapping)
         and value.get("kind") == "blob_artifact_ref"
         and isinstance(value.get("ref"), str)
+        and isinstance(value.get("sha256"), str)
     )
 
 
-async def spill_json_if_large(
+async def spill_json_with_writer(
     value: JsonValue,
-    store: BlobStore,
+    put_blob: Callable[[bytes, str], Awaitable[str]],
     *,
     threshold_bytes: int,
 ) -> JsonValue:
-    """Spill large JSON values to BlobStore before crossing workflow history boundaries."""
+    """Spill large JSON values via ``put_blob(raw, media_type)`` into a verified Claim-Check ref."""
     if is_blob_ref_payload(value):
         return value
     raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
@@ -109,7 +111,7 @@ async def spill_json_if_large(
     )
     if len(raw) <= threshold_bytes:
         return value
-    ref = await store.put(raw, media_type="application/json")
+    ref = await put_blob(raw, "application/json")
     return {
         "kind": "blob_artifact_ref",
         "ref": ref,
@@ -119,14 +121,41 @@ async def spill_json_if_large(
     }
 
 
-async def hydrate_json_refs(value: JsonValue, store: BlobStore) -> JsonValue:
-    """Hydrate any BlobArtifactRef envelopes recursively inside a JSON structure."""
-    if is_blob_ref_payload(value):
-        assert isinstance(value, dict)
-        raw = await store.get(str(value["ref"]))
+async def hydrate_json_with_reader(
+    value: JsonValue,
+    get_blob: Callable[[str], Awaitable[bytes]],
+    *,
+    label: str = "blob",
+) -> JsonValue:
+    """Recursively hydrate Claim-Check BlobArtifactRefs with fail-closed SHA-256 verification."""
+    if is_blob_ref_payload(value) and isinstance(value, Mapping):
+        raw = await get_blob(str(value["ref"]))
+        if hashlib.sha256(raw).hexdigest() != str(value["sha256"]):
+            raise ProgramExecutionError(f"Artifact Claim-Check digest mismatch for {label!r}")
         return json.loads(raw.decode("utf-8"))
     if isinstance(value, dict):
-        return {k: await hydrate_json_refs(v, store) for k, v in value.items()}
+        return {
+            k: await hydrate_json_with_reader(v, get_blob, label=label) for k, v in value.items()
+        }
     if isinstance(value, list):
-        return [await hydrate_json_refs(item, store) for item in value]
+        return [await hydrate_json_with_reader(item, get_blob, label=label) for item in value]
     return value
+
+
+async def spill_json_if_large(
+    value: JsonValue,
+    store: BlobStore,
+    *,
+    threshold_bytes: int,
+) -> JsonValue:
+    """Spill large JSON values to BlobStore before crossing workflow history boundaries."""
+    return await spill_json_with_writer(
+        value,
+        lambda raw, media_type: store.put(raw, media_type=media_type),
+        threshold_bytes=threshold_bytes,
+    )
+
+
+async def hydrate_json_refs(value: JsonValue, store: BlobStore) -> JsonValue:
+    """Hydrate any BlobArtifactRef envelopes recursively inside a JSON structure."""
+    return await hydrate_json_with_reader(value, store.get)

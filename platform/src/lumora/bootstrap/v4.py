@@ -70,11 +70,13 @@ from lumora.policy import (
     default_policy_presets,
 )
 from lumora.programs import CORE_PROGRAMS_PLUGIN
+from lumora.programs.occurrences import OccurrenceRegistry
 from lumora.programs.store import ProgramStore
 from lumora.resources.adapters.http_pool import DestinationPolicy, HttpxClientPool
 from lumora.resources.adapters.mongo_store import MongoResourceStore
 from lumora.resources.adapters.secret_cipher import FernetSecretCipher
 from lumora.resources.adapters.ssh_transport import SubprocessSshTransport
+from lumora.resources.builder import ResourceDagBuilder
 from lumora.resources.library import ResourceLibraryService
 from lumora.resources.probe import ResourceProbeService
 from lumora.resources.secrets import SecretCipher
@@ -93,6 +95,7 @@ class V4ResourceServices:
     catalog: Catalog
     store: ResourceStore
     cipher: SecretCipher
+    dag_builder: ResourceDagBuilder
     library: ResourceLibraryService
     probe: ResourceProbeService
     http_pool: HttpxClientPool
@@ -187,12 +190,14 @@ async def compose_v4_resources(
             get_host_port_metadata(SshTransport).key: ssh_transport,
             get_host_port_metadata(ReviewDecisionStore).key: ReviewDecisionLedger(),
         }
+        dag_builder = ResourceDagBuilder(catalog, store, cipher=cipher)
         library = ResourceLibraryService(catalog, store, cipher=cipher)
         probe = ResourceProbeService(catalog, store, cipher=cipher)
         yield V4ResourceServices(
             catalog=catalog,
             store=store,
             cipher=cipher,
+            dag_builder=dag_builder,
             library=library,
             probe=probe,
             http_pool=http_pool,
@@ -221,6 +226,7 @@ async def compose_v4_dp7(
     token_client: OAuthTokenClient | None = None,
     authorizer: ProgramExecutionAuthorizer | None = None,
     policy_hook: AdmissionPolicyHook | None = None,
+    occurrence_registry: OccurrenceRegistry | None = None,
     allow_remote_connections: bool = False,
 ) -> V4Dp7Services:
     """Assemble DP7 OAuthAppRegistry, ConnectionService, CredentialBroker, BudgetLedger & Admit."""
@@ -289,9 +295,12 @@ async def compose_v4_dp7(
         catalog=v4_resources.catalog,
         program_store=program_store,
         resource_store=v4_resources.store,
-        invoker=OperationInvoker(v4_resources.catalog, v4_resources.store),
+        invoker=OperationInvoker(
+            v4_resources.catalog, v4_resources.store, dag_builder=v4_resources.dag_builder
+        ),
         budget_ledger=budget_ledger,
         work_budgets=work_budgets,
+        occurrence_registry=occurrence_registry,
     )
     return V4Dp7Services(
         oauth_apps=oauth_apps,

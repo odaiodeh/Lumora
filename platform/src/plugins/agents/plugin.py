@@ -116,27 +116,22 @@ async def _execute_tool_call(
     if entry is None:
         return json.dumps({"error": f"Unknown tool {name!r}"})
     tool_def, source = entry
-    if mediate:
-        needs_approval = approval_policy is ApprovalPolicy.REQUIRED or (
-            approval_policy is ApprovalPolicy.ON_UNSAFE
-            and tool_def.effects in (Effects.UNSAFE, Effects.RECONCILABLE)
-        )
-        if needs_approval:
-            decision = await ctx.approvals.request(
-                ApprovalRequest(
-                    action=f"tool:{name}",
-                    summary=f"Approve agent tool call {name}",
-                    arguments=dict(arguments),
-                    idempotency_key=_tool_approval_key(
-                        ctx, name, arguments, turn=turn, call_id=call_id
-                    ),
-                )
+    if mediate and approval_policy.requires_approval(tool_def.effects):
+        decision = await ctx.approvals.request(
+            ApprovalRequest(
+                action=f"tool:{name}",
+                summary=f"Approve agent tool call {name}",
+                arguments=dict(arguments),
+                idempotency_key=_tool_approval_key(
+                    ctx, name, arguments, turn=turn, call_id=call_id
+                ),
             )
-            ctx.cancel.check_cancelled()
-            if not decision.approved:
-                return json.dumps(
-                    {"error": f"Tool {name!r} denied: {decision.reason or 'rejected'}"}
-                )
+        )
+        ctx.cancel.check_cancelled()
+        if not decision.approved:
+            return json.dumps(
+                {"error": f"Tool {name!r} denied: {decision.reason or 'rejected'}"}
+            )
     result = await source.call_tool(name, dict(arguments))
     if result.is_error:
         return json.dumps({"error": result.error_message or "tool execution failed"})

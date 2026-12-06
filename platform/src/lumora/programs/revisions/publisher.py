@@ -36,8 +36,7 @@ from lumora.programs.revisions.manifest import (
     PinnedOperationBinding,
     PinnedProgramBinding,
     RevisionManifest,
-    compute_manifest_digest,
-    strip_visual_layout,
+    compute_revision_content_digest,
 )
 from lumora.programs.store import (
     ProgramDraftRecord,
@@ -340,19 +339,17 @@ class ProgramPublishService:
         max_stored = max((r.revision for r in existing_revs), default=0)
         next_revision = max(draft.latest_revision or 0, max_stored) + 1
 
-        semantic_config = strip_visual_layout(draft.coordinator_key, draft.config)
         sorted_resources = tuple(
             sorted(collector.resources.values(), key=lambda r: str(r.resource_id))
         )
-        digest_input: dict[str, JsonValue] = {
-            "coordinator_key": draft.coordinator_key,
-            "contract_key": coord_desc.implements,
-            "semantic_config": semantic_config,
-            "operation_bindings": [b.model_dump(mode="json") for b in collector.op_bindings],
-            "program_bindings": [b.model_dump(mode="json") for b in collector.prog_bindings],
-            "resource_closure": [r.model_dump(mode="json") for r in sorted_resources],
-        }
-        digest = compute_manifest_digest(digest_input)
+        digest = compute_revision_content_digest(
+            coordinator_key=draft.coordinator_key,
+            contract_key=coord_desc.implements,
+            config=draft.config,
+            operation_bindings=collector.op_bindings,
+            program_bindings=collector.prog_bindings,
+            resource_closure=sorted_resources,
+        )
         manifest = RevisionManifest(
             program_id=draft.program_id,
             revision=next_revision,

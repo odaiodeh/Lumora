@@ -9,12 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, JsonValue
 
-from lumora.sdk.context import (
-    ApprovalDecision,
-    ApprovalRequest,
-    BudgetReport,
-    CallInfo,
-)
+from lumora.sdk.context import ApprovalDecision, ApprovalRequest, BudgetReport, CallInfo
 from lumora.sdk.contracts import StreamDelivery
 from lumora.sdk.runtime import ProgramCallOptions
 from lumora.sdk.slots import CallBinding, ProgramBinding, ProgramSlot, Slot
@@ -105,6 +100,10 @@ def _require_nonneg_int(value: object, *, name: str) -> int:
     return value
 
 
+def _opt_nonneg_int(value: object, *, name: str) -> int | None:
+    return None if value is None else _require_nonneg_int(value, name=name)
+
+
 class FakeBudgetPort:
     """In-memory exact integer micro-USD BudgetPort test double."""
 
@@ -113,25 +112,31 @@ class FakeBudgetPort:
         *,
         initial_microusd: int | None = 1_000_000,
         max_topup_microusd: int = 10_000_000,
+        max_topup_tokens: int | None = None,
     ) -> None:
-        self._remaining = (
-            _require_nonneg_int(initial_microusd, name="initial_microusd")
-            if initial_microusd is not None
-            else None
-        )
+        self._remaining = _opt_nonneg_int(initial_microusd, name="initial_microusd")
         self._max_topup = _require_nonneg_int(max_topup_microusd, name="max_topup_microusd")
+        self._max_topup_tokens = _opt_nonneg_int(max_topup_tokens, name="max_topup_tokens")
         self.topups: list[int] = []
+        self.token_topups: list[int] = []
         self.reports: list[BudgetReport] = []
 
     async def remaining_microusd(self) -> int | None:
         return self._remaining
 
-    async def request_topup(self, additional_microusd: int) -> bool:
+    async def request_topup(self, additional_microusd: int, *, additional_tokens: int = 0) -> bool:
         amount = _require_nonneg_int(additional_microusd, name="additional_microusd")
-        if amount > self._max_topup:
+        tokens = _require_nonneg_int(additional_tokens, name="additional_tokens")
+        if amount > self._max_topup or (
+            self._max_topup_tokens is not None and tokens > self._max_topup_tokens
+        ):
             return False
         self._max_topup -= amount
+        if self._max_topup_tokens is not None:
+            self._max_topup_tokens -= tokens
         self.topups.append(amount)
+        if tokens > 0:
+            self.token_topups.append(tokens)
         if self._remaining is not None:
             self._remaining += amount
         return True

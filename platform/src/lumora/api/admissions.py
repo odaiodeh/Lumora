@@ -16,11 +16,13 @@ from lumora.admissions import (
     AdmitExecutionRequest,
 )
 from lumora.api.dependencies import (
+    DEFAULT_TENANT_ID,
     HttpServices,
     HumanPrincipal,
     authenticated,
     get_services,
     human_principal,
+    owner_key,
 )
 from lumora.budgets import (
     BudgetConflictError,
@@ -61,8 +63,6 @@ from lumora.operations import ExecutionPlacement
 from lumora.policy import PolicyDeniedError
 from lumora.sdk import ApprovalDecision
 from lumora.services.identity.domain import Identity
-
-DEFAULT_TENANT_ID = "default"
 
 
 class CreateAdmissionHttpRequest(BaseModel):
@@ -112,10 +112,6 @@ class ExecuteRemoteOperationHttpRequest(BaseModel):
     operation_key: str | None = None
     input_data: dict[str, JsonValue] = Field(default_factory=dict)
     reserved_microusd: StrictInt | None = Field(default=None, ge=0)
-
-
-def _owner_key(caller: Identity) -> str:
-    return f"{caller.type.value}:{caller.id}"
 
 
 def _translate_error(exc: Exception) -> HTTPException:
@@ -226,7 +222,7 @@ async def admit_execution(
     response.headers["Cache-Control"] = "no-store"
     req = AdmitExecutionRequest(
         tenant_id=DEFAULT_TENANT_ID,
-        principal_id=_owner_key(caller),
+        principal_id=owner_key(caller),
         program_id=body.program_id,
         program_revision=body.program_revision,
         program_owner_id=body.program_owner_id,
@@ -253,7 +249,7 @@ async def get_admission(
 ) -> AdmissionRecord:
     try:
         return await admissions.get_record(
-            execution_id, tenant_id=DEFAULT_TENANT_ID, principal_id=_owner_key(caller)
+            execution_id, tenant_id=DEFAULT_TENANT_ID, principal_id=owner_key(caller)
         )
     except Exception as exc:
         raise _translate_error(exc) from None
@@ -276,11 +272,11 @@ async def resolve_execution_approval(
     response.headers["Cache-Control"] = "no-store"
     try:
         await admissions.get_record(
-            execution_id, tenant_id=DEFAULT_TENANT_ID, principal_id=_owner_key(caller)
+            execution_id, tenant_id=DEFAULT_TENANT_ID, principal_id=owner_key(caller)
         )
         decision = ApprovalDecision(
             approved=body.approved,
-            actor_id=_owner_key(caller),
+            actor_id=owner_key(caller),
             reason=body.reason,
         )
         updated = await gateway.resolve_approval_for_execution(execution_id, approval_id, decision)
@@ -306,7 +302,7 @@ async def execute_admitted_remote(
     response.headers["Cache-Control"] = "no-store"
     try:
         await admissions.get_record(
-            execution_id, tenant_id=DEFAULT_TENANT_ID, principal_id=_owner_key(caller)
+            execution_id, tenant_id=DEFAULT_TENANT_ID, principal_id=owner_key(caller)
         )
         return await dispatcher.execute_admitted_operation(
             execution_id=execution_id,
@@ -330,7 +326,7 @@ async def list_budget_scopes(
 ) -> list[BudgetScopeSnapshot]:
     try:
         await admissions.get_record(
-            root_execution_id, tenant_id=DEFAULT_TENANT_ID, principal_id=_owner_key(caller)
+            root_execution_id, tenant_id=DEFAULT_TENANT_ID, principal_id=owner_key(caller)
         )
         return list(await ledger.list_scopes(root_execution_id))
     except Exception as exc:

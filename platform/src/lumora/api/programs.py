@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from lumora.api.dependencies import HttpServices, authenticated, get_services
+from lumora.api.dependencies import HttpServices, authenticated, get_services, owner_key
 from lumora.catalog import ShapeRuleError, UnknownDescriptorError
 from lumora.operations import MediationContainmentError
 from lumora.policy import PolicyDeniedError
@@ -43,10 +43,6 @@ class AdoptRevisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     child_program_id: UUID
     target_revision: int = Field(ge=1)
-
-
-def _owner_key(caller: Identity) -> str:
-    return f"{caller.type.value}:{caller.id}"
 
 
 def _translate_error(exc: Exception) -> HTTPException:
@@ -96,7 +92,7 @@ async def list_programs(
     caller: Caller,
     publisher: Annotated[ProgramPublishService, Depends(_require_publisher)],
 ) -> list[ProgramDraftRecord]:
-    return list(await publisher.list_drafts(_owner_key(caller)))
+    return list(await publisher.list_drafts(owner_key(caller)))
 
 
 @router.post("", response_model=ProgramDraftRecord, status_code=201)
@@ -107,7 +103,7 @@ async def create_program(
 ) -> ProgramDraftRecord:
     try:
         return await publisher.create_draft(
-            _owner_key(caller),
+            owner_key(caller),
             name=body.name,
             coordinator_key=body.coordinator_key,
             config=body.config,
@@ -128,7 +124,7 @@ async def list_execution_occurrences(
     if services.occurrence_lookup is None:
         raise HTTPException(status_code=503, detail="Occurrence lookup is not configured")
     page = await services.occurrence_lookup(
-        execution_id, _owner_key(caller), after_cursor=after_cursor, limit=limit
+        execution_id, owner_key(caller), after_cursor=after_cursor, limit=limit
     )
     if page is None:
         raise HTTPException(status_code=404, detail=f"Execution {execution_id!r} not found")
@@ -142,7 +138,7 @@ async def get_program(
     publisher: Annotated[ProgramPublishService, Depends(_require_publisher)],
 ) -> ProgramDraftRecord:
     try:
-        return await publisher.get_draft(program_id, _owner_key(caller))
+        return await publisher.get_draft(program_id, owner_key(caller))
     except Exception as exc:
         raise _translate_error(exc) from None
 
@@ -157,7 +153,7 @@ async def update_program(
     try:
         return await publisher.update_draft(
             program_id,
-            _owner_key(caller),
+            owner_key(caller),
             config=body.config,
             name=body.name,
             expected_version=body.expected_version,
@@ -175,7 +171,7 @@ async def delete_program(
 ) -> Response:
     try:
         await publisher.delete_draft(
-            program_id, _owner_key(caller), expected_version=expected_version
+            program_id, owner_key(caller), expected_version=expected_version
         )
     except Exception as exc:
         raise _translate_error(exc) from None
@@ -189,7 +185,7 @@ async def publish_program(
     publisher: Annotated[ProgramPublishService, Depends(_require_publisher)],
 ) -> StoredRevisionRecord:
     try:
-        return await publisher.publish(program_id, _owner_key(caller))
+        return await publisher.publish(program_id, owner_key(caller))
     except Exception as exc:
         raise _translate_error(exc) from None
 
@@ -201,7 +197,7 @@ async def republish_program(
     publisher: Annotated[ProgramPublishService, Depends(_require_publisher)],
 ) -> StoredRevisionRecord:
     try:
-        return await publisher.republish(program_id, _owner_key(caller))
+        return await publisher.republish(program_id, owner_key(caller))
     except Exception as exc:
         raise _translate_error(exc) from None
 
@@ -216,7 +212,7 @@ async def adopt_child_revision(
     try:
         return await publisher.adopt_child_revision(
             program_id,
-            _owner_key(caller),
+            owner_key(caller),
             child_program_id=body.child_program_id,
             target_revision=body.target_revision,
         )
@@ -232,7 +228,7 @@ async def list_program_revisions(
     store: Annotated[ProgramStore, Depends(_require_store)],
 ) -> list[StoredRevisionRecord]:
     try:
-        await publisher.get_draft(program_id, _owner_key(caller))
+        await publisher.get_draft(program_id, owner_key(caller))
         return list(await store.list_revisions(program_id))
     except Exception as exc:
         raise _translate_error(exc) from None
@@ -248,7 +244,7 @@ async def get_program_revision(
     rec = await store.get_revision(program_id, revision)
     if rec is None:
         raise HTTPException(status_code=404, detail=f"Revision {program_id}@{revision} not found")
-    if rec.owner_id != _owner_key(caller):
+    if rec.owner_id != owner_key(caller):
         raise HTTPException(status_code=403, detail="Access denied")
     return rec
 
@@ -261,6 +257,6 @@ async def inspect_revision_drift(
     publisher: Annotated[ProgramPublishService, Depends(_require_publisher)],
 ) -> DriftReport:
     try:
-        return await publisher.detect_drift(program_id, revision, _owner_key(caller))
+        return await publisher.detect_drift(program_id, revision, owner_key(caller))
     except Exception as exc:
         raise _translate_error(exc) from None

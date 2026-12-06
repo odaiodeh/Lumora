@@ -7,6 +7,7 @@ from pydantic import JsonValue
 
 from lumora.catalog.errors import AdapterResolutionError
 from lumora.sdk import ContractAdapter, portable_json
+from lumora.sdk.contracts import check_mapping_targets
 
 
 def _read_expression(expr: str, source: Mapping[str, JsonValue]) -> JsonValue:
@@ -58,20 +59,15 @@ def _assign_dotted(target: dict[str, JsonValue], target_path: str, value: JsonVa
 
 
 def _assert_disjoint_targets(mapping: Mapping[str, str]) -> None:
-    parsed_paths: list[tuple[str, tuple[str, ...]]] = []
-    for target_path in mapping:
-        parts = tuple(target_path.split("."))
-        if not parts or any(not p.strip() for p in parts):
-            raise AdapterResolutionError(f"Invalid target field path {target_path!r}")
-        parsed_paths.append((target_path, parts))
-    parsed_paths.sort(key=lambda item: item[1])
-    for idx in range(len(parsed_paths) - 1):
-        path_a, parts_a = parsed_paths[idx]
-        path_b, parts_b = parsed_paths[idx + 1]
-        if len(parts_a) < len(parts_b) and parts_b[: len(parts_a)] == parts_a:
-            raise AdapterResolutionError(
-                f"Overlapping mapping destination paths {path_a!r} and {path_b!r}"
-            )
+    err = check_mapping_targets(mapping)
+    if err is None:
+        return
+    kind, paths = err
+    if kind == "invalid":
+        raise AdapterResolutionError(f"Invalid target field path {paths[0]!r}")
+    raise AdapterResolutionError(
+        f"Overlapping mapping destination paths {paths[0]!r} and {paths[1]!r}"
+    )
 
 
 def evaluate_mapping(

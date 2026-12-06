@@ -30,7 +30,7 @@ from lumora.admissions.ports import (
 )
 from lumora.admissions.validation import load_and_verify_revision_closure
 from lumora.budgets.ports import BudgetLedger
-from lumora.catalog import Catalog
+from lumora.catalog import Catalog, UnknownDescriptorError
 from lumora.connections.broker import CredentialBroker, ScopedConnectionTokenPort
 from lumora.connections.errors import RemoteConnectionPolicyDeniedError
 from lumora.connections.models import PinnedConnectionGrant
@@ -40,9 +40,16 @@ from lumora.operations.taint import TaintRedactor
 from lumora.programs.revisions.manifest import PinnedResourceRef
 from lumora.programs.store import ProgramStore
 from lumora.resources.store import ResourceStore
-from lumora.sdk import PrincipalMode
+from lumora.sdk import (
+    ConnectionTokenPort,
+    HttpAuth,
+    PrincipalMode,
+    get_host_port_metadata,
+    get_port_metadata,
+)
 
-_AUTH_PORTS = frozenset({"lumora.http_auth@1", "lumora.bearer_auth@1"})
+_HTTP_AUTH_PORT_KEY = get_port_metadata(HttpAuth).key
+_CONNECTION_TOKEN_HOST_PORT_KEY = get_host_port_metadata(ConnectionTokenPort).key
 
 
 def _default_clock_ms() -> int:
@@ -234,7 +241,8 @@ class AdmitExecution:
         effective_remote = remote_execution or record.remote_execution
         if record.grants and effective_remote:
             raise RemoteConnectionPolicyDeniedError(
-                "Remote Connection use is policy-denied until M6 Zero-Vault AttemptGateway"
+                "Direct ConnectionTokenPort cannot be exported to remote executions; "
+                "use AttemptGateway Egress Auth Proxy (S-04)"
             )
         if self._broker is None:
             raise AdmissionDeniedError("CredentialBroker is not configured for connection grants")
@@ -294,6 +302,18 @@ class AdmitExecution:
             )
         return parent
 
+    def _is_connection_backed_auth_resource(self, pinned_res: PinnedResourceRef) -> bool:
+        try:
+            desc = self._catalog.resource(pinned_res.type_key)
+        except UnknownDescriptorError:
+            desc = None
+        if desc is not None and _CONNECTION_TOKEN_HOST_PORT_KEY in desc.host_ports:
+            return True
+        return any(
+            self._catalog.port_satisfies(port_key, _HTTP_AUTH_PORT_KEY)
+            for port_key in pinned_res.provides
+        )
+
     async def _resolve_and_pin_grants(
         self,
         request: AdmitExecutionRequest,
@@ -302,7 +322,7 @@ class AdmitExecution:
     ) -> tuple[PinnedConnectionGrant, ...]:
         grants: list[PinnedConnectionGrant] = []
         for pinned_res in sorted(resources, key=lambda r: str(r.resource_id)):
-            if not (_AUTH_PORTS & set(pinned_res.provides)):
+            if not self._is_connection_backed_auth_resource(pinned_res):
                 continue
             saved = await self._resources.get(pinned_res.resource_id)
             if saved is None or saved.owner_id != program_owner:

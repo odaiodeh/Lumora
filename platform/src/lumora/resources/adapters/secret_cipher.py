@@ -3,7 +3,9 @@
 import base64
 import hashlib
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
+
+from lumora.resources.errors import ResourceValidationError
 
 
 class FernetSecretCipher:
@@ -25,4 +27,9 @@ class FernetSecretCipher:
         return self._fernet.encrypt(plaintext.encode("utf-8")).decode("ascii")
 
     def decrypt(self, ciphertext: str) -> str:
-        return self._fernet.decrypt(ciphertext.encode("ascii")).decode("utf-8")
+        try:
+            return self._fernet.decrypt(ciphertext.encode("ascii")).decode("utf-8")
+        except (InvalidToken, UnicodeEncodeError, UnicodeDecodeError) as exc:
+            raise ResourceValidationError(
+                "Sealed secret ciphertext is invalid or corrupted"
+            ) from exc

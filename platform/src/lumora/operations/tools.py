@@ -12,7 +12,6 @@ from lumora.operations.errors import OperationValidationError
 from lumora.sdk import (
     ApprovalPolicy,
     ApprovalRequest,
-    Effects,
     OperationContext,
     ToolCallResult,
     ToolDefinition,
@@ -100,11 +99,7 @@ class ToolSelectionResolver:
         if not call_id.strip():
             raise OperationValidationError("invoke_mediated requires a non-empty call_id")
         ctx.cancel.check_cancelled()
-        needs_approval = approval_policy is ApprovalPolicy.REQUIRED or (
-            approval_policy is ApprovalPolicy.ON_UNSAFE
-            and tool.definition.effects in (Effects.UNSAFE, Effects.RECONCILABLE)
-        )
-        if needs_approval:
+        if approval_policy.requires_approval(tool.definition.effects):
             decision = await ctx.approvals.request(
                 ApprovalRequest(
                     action=f"tool:{tool.definition.name}",

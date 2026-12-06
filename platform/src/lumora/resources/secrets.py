@@ -1,11 +1,10 @@
-"""Secret cipher port, config sealing/rehydration, and redaction for v4 Resources (DP3)."""
+"""Secret cipher port and config sealing/rehydration for v4 Resources (DP3)."""
 
 import copy
 import dataclasses
 import json
-import re
 import secrets
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from enum import Enum
 from typing import Any, Protocol
 from uuid import UUID
@@ -13,27 +12,48 @@ from uuid import UUID
 from pydantic import BaseModel, JsonValue, SecretStr
 
 from lumora.resources.errors import ResourceValidationError
+from lumora.resources.redaction import REDACTED_PLACEHOLDER, looks_like_secret_key
 from lumora.sdk import Ref
 
-SECRET_PLACEHOLDER = "[redacted]"
+_TYPED_SECRET_PREFIX = "\x00lumora-json:"
 
-_SENSITIVE_FIELD_MARKERS = (
-    "secret",
-    "token",
-    "password",
-    "api_key",
-    "apikey",
-    "private_key",
-    "credential",
-    "authorization",
-)
 
-_CREDENTIAL_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}"),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{8,}\b"),
-    re.compile(r"\bAIza[0-9A-Za-z_-]{16,}\b"),
-)
+def _encode_sealed_scalar(value: str | int | float | bool) -> str:
+    return value if isinstance(value, str) else f"{_TYPED_SECRET_PREFIX}{json.dumps(value)}"
 
+
+def _decode_sealed_scalar(ciphertext: str, cipher: SecretCipher) -> tuple[JsonValue, str]:
+    plaintext = cipher.decrypt(ciphertext)
+    if plaintext.startswith(_TYPED_SECRET_PREFIX):
+        raw_json = plaintext[len(_TYPED_SECRET_PREFIX) :]
+        try:
+            decoded: JsonValue = json.loads(raw_json)
+        except json.JSONDecodeError as exc:
+            raise ResourceValidationError("Sealed typed secret payload is corrupted") from exc
+        return decoded, raw_json
+    return plaintext, plaintext
+
+
+def _step_pointer_parent(
+    root: Any,
+    pointer: str,
+    *,
+    strict: bool,
+) -> tuple[Any, str] | None:
+    tokens = _parse_pointer(pointer)
+    target = root
+    for token in tokens[:-1]:
+        if isinstance(target, list) and token.isdigit() and int(token) < len(target):
+            target = target[int(token)]
+        elif isinstance(target, dict) and token in target:
+            target = target[token]
+        else:
+            if strict:
+                raise ResourceValidationError(
+                    f"Secret pointer {pointer!r} does not match config shape"
+                )
+            return None
+    return target, tokens[-1]
 
 class SecretCipher(Protocol):
     """Narrow symmetric cipher port for sealing persisted Resource secrets."""
@@ -94,7 +114,7 @@ def _to_wire_value(
         if cipher is not None and sealed_secrets is not None:
             pointer = "/" + "/".join(_escape_pointer_token(t) for t in pointer_tokens)
             sealed_secrets[pointer] = cipher.encrypt(value.get_secret_value())
-        return SECRET_PLACEHOLDER
+        return REDACTED_PLACEHOLDER
     if isinstance(value, Ref):
         return str(value.resource_id)
     if isinstance(value, UUID):
@@ -174,7 +194,7 @@ def assert_no_placeholder_secrets(model: BaseModel) -> None:
 
     def walk(value: Any, path: str) -> None:
         if isinstance(value, SecretStr):
-            if value.get_secret_value().strip() == SECRET_PLACEHOLDER:
+            if value.get_secret_value().strip() == REDACTED_PLACEHOLDER:
                 raise ResourceValidationError(
                     f"Secret field at {path or '<root>'} cannot be set to literal placeholder"
                 )
@@ -204,24 +224,15 @@ def restore_unchanged_secrets(
     """Restore existing sealed secrets when update echoes '[redacted]' at an unchanged pointer."""
     restored: Any = copy.deepcopy(dict(incoming))
     for pointer, ciphertext in existing_sealed.items():
-        tokens = _parse_pointer(pointer)
-        target = restored
-        for token in tokens[:-1]:
-            if isinstance(target, list) and token.isdigit() and int(token) < len(target):
-                target = target[int(token)]
-            elif isinstance(target, dict) and token in target:
-                target = target[token]
-            else:
-                target = None
-                break
-        if target is None:
+        located = _step_pointer_parent(restored, pointer, strict=False)
+        if located is None:
             continue
-        last = tokens[-1]
+        target, last = located
         if isinstance(target, list) and last.isdigit() and int(last) < len(target):
-            if target[int(last)] == SECRET_PLACEHOLDER:
-                target[int(last)] = cipher.decrypt(ciphertext)
-        elif isinstance(target, dict) and last in target and target[last] == SECRET_PLACEHOLDER:
-            target[last] = cipher.decrypt(ciphertext)
+            if target[int(last)] == REDACTED_PLACEHOLDER:
+                target[int(last)], _ = _decode_sealed_scalar(ciphertext, cipher)
+        elif isinstance(target, dict) and last in target and target[last] == REDACTED_PLACEHOLDER:
+            target[last], _ = _decode_sealed_scalar(ciphertext, cipher)
     return restored
 
 
@@ -303,7 +314,7 @@ def seal_tier2_config(
     schema: Mapping[str, Any],
     cipher: SecretCipher,
 ) -> tuple[dict[str, JsonValue], dict[str, str]]:
-    """Seal schema-declared password/writeOnly/secret fields in a Tier-2 JSON config."""
+    """Seal schema-declared secret fields (and heuristic secret strings) in a Tier-2 config."""
     sealed: dict[str, str] = {}
 
     def walk(
@@ -311,42 +322,50 @@ def seal_tier2_config(
         nodes: list[Mapping[str, Any]],
         pointer_tokens: tuple[str, ...],
         *,
-        inherited_secret: bool = False,
+        schema_secret: bool = False,
+        heuristic_secret: bool = False,
     ) -> JsonValue:
         branches = [b for node in nodes for b in _collect_schema_branches(node, schema)]
-        is_secret = inherited_secret or any(_schema_marks_secret(b, schema) for b in branches)
+        is_schema_secret = schema_secret or any(_schema_marks_secret(b, schema) for b in branches)
         if isinstance(value, (str, int, float, bool)):
-            if not is_secret:
+            should_seal = is_schema_secret or (heuristic_secret and isinstance(value, str))
+            if not should_seal:
                 return value
-            if isinstance(value, str) and value.strip() == SECRET_PLACEHOLDER:
+            if isinstance(value, str) and value.strip() == REDACTED_PLACEHOLDER:
                 raise ResourceValidationError(
                     "Tier-2 secret field cannot be set to literal placeholder"
                 )
             pointer = "/" + "/".join(_escape_pointer_token(t) for t in pointer_tokens)
-            raw_text = value if isinstance(value, str) else json.dumps(value)
-            sealed[pointer] = cipher.encrypt(raw_text)
-            return SECRET_PLACEHOLDER
+            sealed[pointer] = cipher.encrypt(_encode_sealed_scalar(value))
+            return REDACTED_PLACEHOLDER
         if isinstance(value, dict):
             return {
                 k: walk(
                     v,
                     _child_property_schemas(branches, k),
                     (*pointer_tokens, k),
-                    inherited_secret=is_secret
-                    or any(m in k.lower() for m in _SENSITIVE_FIELD_MARKERS),
+                    schema_secret=is_schema_secret,
+                    heuristic_secret=heuristic_secret or looks_like_secret_key(k),
                 )
                 for k, v in value.items()
             }
         if isinstance(value, list):
             item_nodes = _child_item_schemas(branches)
             return [
-                walk(item, item_nodes, (*pointer_tokens, str(idx)), inherited_secret=is_secret)
+                walk(
+                    item,
+                    item_nodes,
+                    (*pointer_tokens, str(idx)),
+                    schema_secret=is_schema_secret,
+                    heuristic_secret=heuristic_secret,
+                )
                 for idx, item in enumerate(value)
             ]
         return value
 
     wire = walk(copy.deepcopy(dict(config)), [schema], ())
-    assert isinstance(wire, dict)
+    if not isinstance(wire, dict):
+        raise ResourceValidationError("Tier-2 config must be a JSON object")
     return wire, sealed
 
 
@@ -359,83 +378,17 @@ def rehydrate_config(
     hydrated: Any = copy.deepcopy(dict(config))
     unsealed_values: list[str] = []
     for pointer, ciphertext in sealed_secrets.items():
-        plaintext = cipher.decrypt(ciphertext)
-        if plaintext:
-            unsealed_values.append(plaintext)
-        tokens = _parse_pointer(pointer)
-        target = hydrated
-        for token in tokens[:-1]:
-            if isinstance(target, list):
-                target = target[int(token)]
-            elif isinstance(target, dict):
-                target = target[token]
-            else:
-                raise ResourceValidationError(
-                    f"Secret pointer {pointer!r} does not match config shape"
-                )
-        last = tokens[-1]
-        if isinstance(target, list):
-            target[int(last)] = plaintext
-        elif isinstance(target, dict):
-            target[last] = plaintext
+        decoded, redaction_str = _decode_sealed_scalar(ciphertext, cipher)
+        if redaction_str:
+            unsealed_values.append(redaction_str)
+        located = _step_pointer_parent(hydrated, pointer, strict=True)
+        if located is None:
+            raise ResourceValidationError(f"Secret pointer {pointer!r} does not match config shape")
+        target, last = located
+        if isinstance(target, list) and last.isdigit() and int(last) < len(target):
+            target[int(last)] = decoded
+        elif isinstance(target, dict) and last in target:
+            target[last] = decoded
         else:
             raise ResourceValidationError(f"Secret pointer {pointer!r} does not match config shape")
     return hydrated, tuple(unsealed_values)
-
-
-def collect_secret_strings(obj: Any) -> tuple[str, ...]:
-    """Recursively collect every declared or sensitive secret string from a model/structure."""
-    found: list[str] = []
-
-    def walk(value: Any, *, inherited_secret: bool = False) -> None:
-        if isinstance(value, SecretStr):
-            if raw := value.get_secret_value():
-                found.append(raw)
-        elif isinstance(value, str):
-            if inherited_secret and value and value != SECRET_PLACEHOLDER:
-                found.append(value)
-        elif isinstance(value, BaseModel):
-            for fname, finfo in type(value).model_fields.items():
-                extra = finfo.json_schema_extra
-                marked = isinstance(extra, Mapping) and bool(extra.get("secret"))
-                looks_secret = any(m in fname.lower() for m in _SENSITIVE_FIELD_MARKERS)
-                walk(
-                    getattr(value, fname, None),
-                    inherited_secret=inherited_secret or marked or looks_secret,
-                )
-        elif dataclasses.is_dataclass(value) and not isinstance(value, type):
-            for f in dataclasses.fields(value):
-                looks_secret = any(m in f.name.lower() for m in _SENSITIVE_FIELD_MARKERS)
-                walk(getattr(value, f.name), inherited_secret=inherited_secret or looks_secret)
-        elif isinstance(value, Mapping):
-            for k, v in value.items():
-                looks_secret = any(m in str(k).lower() for m in _SENSITIVE_FIELD_MARKERS)
-                walk(v, inherited_secret=inherited_secret or looks_secret)
-        elif isinstance(value, (list, tuple, set, frozenset)):
-            for item in value:
-                walk(item, inherited_secret=inherited_secret)
-
-    walk(obj)
-    return tuple(sorted(set(found), key=len, reverse=True))
-
-
-def redact_text(text: str, secret_values: Iterable[str]) -> str:
-    """Redact all known secret values (longest-first) and common credential token patterns."""
-    redacted = text
-    for secret in sorted({s for s in secret_values if s}, key=len, reverse=True):
-        redacted = redacted.replace(secret, SECRET_PLACEHOLDER)
-    for pattern in _CREDENTIAL_PATTERNS:
-        redacted = pattern.sub(SECRET_PLACEHOLDER, redacted)
-    return redacted
-
-
-def redact_json(value: JsonValue, secret_values: Iterable[str]) -> JsonValue:
-    """Recursively redact BOTH keys and values in structured JSON payloads."""
-    ordered = tuple(sorted({s for s in secret_values if s}, key=len, reverse=True))
-    if isinstance(value, str):
-        return redact_text(value, ordered)
-    if isinstance(value, list):
-        return [redact_json(item, ordered) for item in value]
-    if isinstance(value, dict):
-        return {redact_text(str(k), ordered): redact_json(v, ordered) for k, v in value.items()}
-    return value

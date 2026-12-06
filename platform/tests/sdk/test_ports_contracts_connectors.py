@@ -5,7 +5,7 @@ from typing import Annotated, Protocol, Union
 from uuid import uuid4
 
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from lumora.sdk import (
     ApprovalDecision,
@@ -21,6 +21,7 @@ from lumora.sdk import (
     Effects,
     HostLifetime,
     HttpAuth,
+    HttpClientPool,
     Mediation,
     OperationBinding,
     OperationContext,
@@ -419,3 +420,34 @@ async def test_sdk_testing_doubles_satisfy_protocols():
     assert isinstance(http_auth, HttpAuth)
     assert isinstance(bearer_auth, BearerAuth)
     assert await bearer_auth.bearer_token() == "tok"
+
+
+async def test_approval_policy_single_host_port_and_fake_budget_tokens():
+    assert ApprovalPolicy.NONE.requires_approval(Effects.UNSAFE) is False
+    assert ApprovalPolicy.REQUIRED.requires_approval(Effects.PURE) is True
+    assert ApprovalPolicy.ON_UNSAFE.requires_approval(Effects.PURE) is False
+    assert ApprovalPolicy.ON_UNSAFE.requires_approval(Effects.IDEMPOTENT) is True
+    assert ApprovalPolicy.ON_UNSAFE.requires_approval(Effects.RECONCILABLE) is True
+    assert ApprovalPolicy.ON_UNSAFE.requires_approval(Effects.UNSAFE) is True
+
+    class _SingleHpCfg(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+    @operation_type(
+        "test.single_hp_op@1",
+        implements=GenerateContract,
+        config=_SingleHpCfg,
+        effects=Effects.PURE,
+        mediation=Mediation.FULL,
+        host_ports=HttpClientPool,
+    )
+    async def _single_hp_op(inp, cfg, deps, ctx):
+        del inp, cfg, deps, ctx
+        return {"text": "ok"}
+
+    assert get_operation_spec(_single_hp_op).host_ports == ("lumora.host.http_pool@1",)
+
+    budget = FakeBudgetPort(initial_microusd=100, max_topup_microusd=500, max_topup_tokens=50)
+    assert await budget.request_topup(100, additional_tokens=30) is True
+    assert budget.token_topups == [30]
+    assert await budget.request_topup(10, additional_tokens=25) is False

@@ -23,13 +23,11 @@ from lumora.resources.errors import (
     ResourceValidationError,
     format_validation_error,
 )
-from lumora.resources.lifecycle import invoke_with_declared_host_ports
+from lumora.resources.lifecycle import bind_resource_host_ports, invoke_with_declared_host_ports
+from lumora.resources.redaction import collect_secret_strings, redact_json, redact_text
 from lumora.resources.secrets import (
     SecretCipher,
-    collect_secret_strings,
     model_to_wire_dict,
-    redact_json,
-    redact_text,
     rehydrate_config,
 )
 from lumora.resources.store import ResourceStore, SavedResource
@@ -132,6 +130,7 @@ class ResourceProbeService:
         return await self._run_probe(
             rec.type_key,
             raw_config,
+            resource_id=resource_id,
             owner_id=owner_id,
             host_ports=host_ports,
             budget=budget,
@@ -150,6 +149,7 @@ class ResourceProbeService:
         return await self._run_probe(
             type_key,
             config,
+            resource_id=None,
             owner_id=owner_id,
             host_ports=host_ports,
             budget=_ProbeBudget.create(timeout_seconds),
@@ -161,6 +161,7 @@ class ResourceProbeService:
         type_key: str,
         config: Mapping[str, JsonValue],
         *,
+        resource_id: UUID | None,
         owner_id: str | None,
         host_ports: Mapping[str, object] | None,
         budget: _ProbeBudget,
@@ -199,12 +200,17 @@ class ResourceProbeService:
                         )
                     )
                     all_secrets.update(deps_graph.secrets)
+                    bound_host_ports = bind_resource_host_ports(
+                        host_ports,
+                        declared_host_ports=desc.host_ports,
+                        resource_id=resource_id,
+                    )
                     raw = invoke_with_declared_host_ports(
                         probe_fn,
                         cfg,
                         dict(deps_graph.roots),
                         declared_host_ports=desc.host_ports,
-                        available_host_ports=dict(host_ports or {}),
+                        available_host_ports=bound_host_ports,
                         catalog=self._catalog,
                         owner_label=f"Resource {type_key!r} probe",
                     )

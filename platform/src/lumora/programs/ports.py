@@ -68,6 +68,13 @@ class ExecutionBudgetHook(Protocol):
 
     def for_child(self, child_execution_id: str) -> ExecutionBudgetHook: ...
 
+    async def with_call_cap(
+        self,
+        *,
+        scope_key: str,
+        max_cost_microusd: int,
+    ) -> ExecutionBudgetHook: ...
+
     async def bounded_sleep(
         self, seconds: float, sleep_fn: Callable[[float], Awaitable[None]]
     ) -> None: ...

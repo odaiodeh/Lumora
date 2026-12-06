@@ -140,6 +140,14 @@ class OccurrenceRegistry:
     def register(self, execution_id: str, owner_id: str, recorder: OccurrenceRecorder) -> None:
         self._entries[execution_id] = (owner_id, recorder)
 
+    def get_or_create(self, execution_id: str, owner_id: str) -> OccurrenceRecorder:
+        existing = self._entries.get(execution_id)
+        if existing is not None and existing[0] == owner_id:
+            return existing[1]
+        recorder = OccurrenceRecorder(execution_id)
+        self._entries[execution_id] = (owner_id, recorder)
+        return recorder
+
     async def lookup(
         self,
         execution_id: str,

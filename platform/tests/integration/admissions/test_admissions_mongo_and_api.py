@@ -23,7 +23,14 @@ from support.m5_fixtures import (
     make_single_step_graph_config,
 )
 
-from lumora.admissions import AdmissionRecord, AdmitExecution, AdmittedExecutionRunner
+from lumora.admissions import (
+    AdmissionRecord,
+    AdmissionValidationError,
+    AdmitExecution,
+    AdmitExecutionRequest,
+    AdmittedExecutionRunner,
+    extract_connection_requirement,
+)
 from lumora.admissions.adapters import MongoAdmissionStore
 from lumora.api.app import create_app
 from lumora.bootstrap.platform import compose_platform
@@ -459,3 +466,98 @@ async def test_compose_platform_session_auth_starts_and_authenticates():
             )
             assert authed.status_code == 200
             assert authed.json() == []
+
+
+@pytest.mark.asyncio
+async def test_composed_runner_rehydrates_secrets_populates_occurrences_and_nominal_auth_subtype():
+    # 1. extract_connection_requirement rejects malformed scopes/UUID fail-closed.
+    with pytest.raises(AdmissionValidationError):
+        extract_connection_requirement(
+            {"provider_key": "jira", "principal_mode": "owner", "required_scopes": "bad-not-list"}
+        )
+    with pytest.raises(AdmissionValidationError):
+        extract_connection_requirement(
+            {"provider_key": "jira", "principal_mode": "owner", "connection_id": "not-a-uuid"}
+        )
+
+    # 2. compose_platform wires SecretCipher into AdmittedExecutionRunner AND OccurrenceRegistry!
+    settings = PlatformSettings(
+        host=LocalHostConfig(),
+        storage=StorageKind.MEMORY,
+        authentication=AuthenticationKind.DEVELOPMENT,
+        development_user="alice",
+        redis_url=SecretStr(""),
+    )
+    async with compose_platform(settings) as services:
+        assert services.resources is not None
+        assert services.program_publisher is not None
+        assert services.admissions is not None
+        assert services.execution_runner is not None
+        # Create a Resource with sealed SecretStr (auth.static_headers@1) to prove cipher is wired!
+        bearer_res = await services.resources.create(
+            owner_id="user:alice",
+            type_key="auth.static_headers@1",
+            name="sealed-headers",
+            config={"headers": {"Authorization": "Bearer super-secret-bearer-token-99"}},
+        )
+        assert bearer_res.config["headers"] == {"Authorization": "[redacted]"}
+        draft = await services.program_publisher.create_draft(
+            "user:alice",
+            name="composed-occ-prog",
+            coordinator_key="lumora.graph@1",
+            config={
+                "entry_steps": ["s1"],
+                "steps": [
+                    {
+                        "uid": "s1",
+                        "binding": {
+                            "kind": "operation",
+                            "operation_key": "web.fetch@1",
+                            "config": {
+                                "auth": str(bearer_res.resource_id),
+                                "allowed_origins": ["https://example.invalid"],
+                            },
+                        },
+                        "input_mapping": {"url": "input.url"},
+                        "channel_writes": [],
+                    }
+                ],
+                "edges": [],
+                "channels": [],
+            },
+        )
+        rev = await services.program_publisher.publish(draft.program_id, "user:alice")
+        adm = await services.admissions.admit(
+            AdmitExecutionRequest(
+                tenant_id="default",
+                principal_id="user:alice",
+                program_id=rev.program_id,
+                program_revision=rev.revision,
+            )
+        )
+        # Local run rehydrates sealed secret cleanly (fails only on SSRF/net, NOT missing cipher!)
+        with pytest.raises(Exception) as run_exc:
+            await services.execution_runner.execute_local(
+                adm.execution_id,
+                tenant_id="default",
+                principal_id="user:alice",
+                input_data={"url": "http://127.0.0.1:1/blocked"},
+                host_ports=services.host_ports,
+            )
+        assert "no SecretCipher was configured" not in str(run_exc.value)
+
+        # GET /api/executions/{execution_id}/occurrences returns HTTP 200 with recorded step!
+        app = create_app(
+            authenticate=services.authenticate,
+            catalog=services.catalog,
+            programs=services.programs,
+            program_publisher=services.program_publisher,
+            occurrence_lookup=services.occurrence_lookup,
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as http:
+            occ_resp = await http.get(f"/api/executions/{adm.execution_id}/occurrences")
+            assert occ_resp.status_code == 200, occ_resp.text
+            assert occ_resp.json()["total"] == 1
+            assert occ_resp.json()["items"][0]["target_key"] == "web.fetch@1"

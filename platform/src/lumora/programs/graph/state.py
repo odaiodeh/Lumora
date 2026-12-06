@@ -1,15 +1,14 @@
 """3-scope graph state (input | results | values), Artifact Claim-Check, and local routing."""
 
-import hashlib
 import json
 from collections.abc import Mapping
 from copy import deepcopy
 
 from pydantic import JsonValue
 
+from lumora.programs.blobs import hydrate_json_with_reader, spill_json_with_writer
 from lumora.programs.errors import ProgramExecutionError
 from lumora.programs.graph.models import (
-    BlobArtifactRef,
     ChannelReducer,
     ChannelWrite,
     GraphRoute,
@@ -32,15 +31,6 @@ def _lookup_dotted(obj: object, parts: list[str]) -> object:
         else:
             return _MISSING
     return current
-
-
-def _is_blob_ref(value: object) -> bool:
-    return (
-        isinstance(value, Mapping)
-        and value.get("kind") == "blob_artifact_ref"
-        and isinstance(value.get("ref"), str)
-        and isinstance(value.get("sha256"), str)
-    )
 
 
 class GraphState:
@@ -93,6 +83,20 @@ class GraphState:
         self._results[step_uid] = copied
         self._occurrence_results[(occurrence_key, call_key)] = deepcopy(copied)
 
+    async def record_step_result_with_claim_check(
+        self,
+        step_uid: str,
+        value: JsonValue,
+        *,
+        occurrence_key: str,
+        call_key: str,
+        runtime: ProgramRuntime,
+    ) -> None:
+        """Record a step result, spilling oversized payloads to Claim-Check BlobStore."""
+        stored = await self._spill_if_large(deepcopy(value), runtime)
+        self._results[step_uid] = stored
+        self._occurrence_results[(occurrence_key, call_key)] = deepcopy(stored)
+
     def clear_loop_results(self, loop_nodes: frozenset[str]) -> None:
         """Clear results[Loop(h)] on reducible back-edge re-entry (K-05)."""
         for uid in loop_nodes:
@@ -105,13 +109,9 @@ class GraphState:
         *,
         label: str,
     ) -> JsonValue:
-        if _is_blob_ref(raw):
-            assert isinstance(raw, Mapping)
-            blob_bytes = await runtime.load_blob(str(raw["ref"]))
-            if hashlib.sha256(blob_bytes).hexdigest() != str(raw["sha256"]):
-                raise ProgramExecutionError(f"Artifact Claim-Check digest mismatch for {label!r}")
-            return json.loads(blob_bytes.decode("utf-8"))
-        return deepcopy(raw)
+        return deepcopy(
+            await hydrate_json_with_reader(raw, runtime.load_blob, label=label)
+        )
 
     async def _hydrate_channel(self, channel_name: str, runtime: ProgramRuntime) -> JsonValue:
         return await self._hydrate_value(
@@ -119,13 +119,10 @@ class GraphState:
         )
 
     async def _spill_if_large(self, value: JsonValue, runtime: ProgramRuntime) -> JsonValue:
-        encoded = json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        if len(encoded) <= self._threshold:
-            return value
-        digest = hashlib.sha256(encoded).hexdigest()
-        ref = await runtime.store_blob(encoded, media_type="application/json")
-        return BlobArtifactRef(ref=ref, size_bytes=len(encoded), sha256=digest).model_dump(
-            mode="json"
+        return await spill_json_with_writer(
+            value,
+            lambda raw, media_type: runtime.store_blob(raw, media_type=media_type),
+            threshold_bytes=self._threshold,
         )
 
     async def resolve_expr(self, expr: str, runtime: ProgramRuntime) -> JsonValue:

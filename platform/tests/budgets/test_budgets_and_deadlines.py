@@ -557,3 +557,40 @@ async def test_runtime_enforces_usage_caps_cleans_up_holds_and_cancels_fail_fast
     # Deadline-bounded sleep fails closed when sleep exceeds remaining deadline.
     with pytest.raises(DeadlineExceededError):
         await rt2.sleep(30.0)
+
+
+async def test_settle_overrun_triggers_fail_fast_and_workflow_clock_deadline():
+    ledger = InMemoryBudgetLedger()
+    await ledger.create_root_scope(
+        BudgetScope(
+            scope_id="r_over", root_execution_id="exec-over", max_cost_microusd=100,
+            deadline_epoch_ms=110_000, exhaustion_mode=BudgetExhaustionMode.FAIL_FAST,
+        )
+    )
+    wf_now = [100_000]
+    chain = BudgetScopeChain(
+        root_execution_id="exec-over", scope_ids=("r_over",),
+        deadline_epoch_ms=110_000, effective_exhaustion_mode=BudgetExhaustionMode.FAIL_FAST,
+    )
+    hook = LedgerBudgetHook(
+        ledger=ledger, chain=chain, default_estimate_microusd=50, clock_ms=lambda: wf_now[0]
+    )
+    started = asyncio.Event()
+
+    async def _sibling():
+        async with hook.track_task():
+            started.set()
+            await asyncio.sleep(5.0)
+
+    sib = asyncio.create_task(_sibling())
+    await started.wait()
+    await hook.reserve(execution_id="exec-over", call_key="c1", attempt=1)
+    await hook.settle(
+        execution_id="exec-over", call_key="c1", attempt=1, succeeded=True,
+        actual_cost_microusd=150, actual_tokens=0, dispatch_phase=DispatchPhase.DISPATCHED,
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(sib, timeout=1.0)
+    wf_now[0] = 115_000
+    with pytest.raises(DeadlineExceededError):
+        hook.check_deadline()

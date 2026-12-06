@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
 from typing import Literal
 from uuid import UUID
@@ -9,6 +10,8 @@ from uuid import UUID
 from pydantic import Field, JsonValue
 
 from lumora.sdk import Effects, Mediation, SdkModel
+
+GRAPH_COORDINATOR_KEY = "lumora.graph@1"
 
 
 class PinnedResourceRef(SdkModel):
@@ -109,17 +112,41 @@ def compute_manifest_digest(payload: dict[str, JsonValue]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def compute_revision_content_digest(
+    *,
+    coordinator_key: str,
+    contract_key: str,
+    config: Mapping[str, JsonValue],
+    operation_bindings: Sequence[PinnedOperationBinding],
+    program_bindings: Sequence[PinnedProgramBinding],
+    resource_closure: Sequence[PinnedResourceRef],
+) -> str:
+    """Canonical SHA-256 semantic digest shared by Publish (DP6) and Admission (DP7)."""
+    semantic_config = strip_visual_layout(coordinator_key, dict(config))
+    digest_input: dict[str, JsonValue] = {
+        "coordinator_key": coordinator_key,
+        "contract_key": contract_key,
+        "semantic_config": semantic_config,
+        "operation_bindings": [b.model_dump(mode="json") for b in operation_bindings],
+        "program_bindings": [b.model_dump(mode="json") for b in program_bindings],
+        "resource_closure": [r.model_dump(mode="json") for r in resource_closure],
+    }
+    return compute_manifest_digest(digest_input)
+
+
 def _strip_nested_layouts(node: JsonValue) -> JsonValue:
     if isinstance(node, list):
         return [_strip_nested_layouts(item) for item in node]
     if isinstance(node, dict):
         if (
             node.get("kind") == "program"
-            and node.get("inline_coordinator_key") == "lumora.graph@1"
+            and node.get("inline_coordinator_key") == GRAPH_COORDINATOR_KEY
             and isinstance(node.get("inline_config"), dict)
         ):
             copy = dict(node)
-            copy["inline_config"] = strip_visual_layout("lumora.graph@1", copy["inline_config"])
+            copy["inline_config"] = strip_visual_layout(
+                GRAPH_COORDINATOR_KEY, copy["inline_config"]
+            )
             return copy
         return {k: _strip_nested_layouts(v) for k, v in node.items()}
     return node
@@ -132,7 +159,7 @@ def strip_visual_layout(
     """Recursively strip visual canvas layout metadata before hashing semantic identity."""
     out: dict[str, JsonValue] = {}
     for k, v in config.items():
-        if coordinator_key == "lumora.graph@1" and k == "layout":
+        if coordinator_key == GRAPH_COORDINATOR_KEY and k == "layout":
             continue
         out[k] = _strip_nested_layouts(v)
     return out

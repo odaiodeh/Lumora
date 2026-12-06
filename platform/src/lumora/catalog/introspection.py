@@ -347,6 +347,7 @@ def plugin_to_manifest(plugin: Plugin) -> PluginManifest:
             key=(spec := get_resource_spec(res)).key,
             provides=spec.provides,
             config_schema=introspect_config_model(get_config_model(res))[0],
+            host_ports=spec.host_ports,
             supports_probe=spec.supports_probe,
             title=spec.title,
             description=spec.description,

@@ -337,7 +337,7 @@ def operation_type[T: Any](
     config: type[BaseModel],
     effects: Effects = Effects.UNSAFE,
     mediation: Mediation = Mediation.NONE,
-    host_ports: tuple[type, ...] = (),
+    host_ports: type | tuple[type, ...] = (),
     shape_rules: tuple[ShapeRule, ...] = (),
     tags: tuple[str, ...] = (),
     title: str | None = None,
@@ -351,7 +351,7 @@ def operation_type[T: Any](
         raise TypeError(f"mediation must be Mediation enum, got {mediation!r}")
 
     contract_tuple, contract_keys = _collect_contract_keys(implements, validated_key=validated_key)
-    _, host_port_keys = _collect_host_port_keys(
+    hp_tuple, host_port_keys = _collect_host_port_keys(
         host_ports, role="operation_type", validated_key=validated_key
     )
 
@@ -385,7 +385,7 @@ def operation_type[T: Any](
         setattr(target, _OPERATION_SPEC_ATTR, spec)
         setattr(target, "__lumora_config_model__", config)
         setattr(target, "__lumora_implemented_contracts__", contract_tuple)
-        setattr(target, "__lumora_host_port_types__", tuple(host_ports))
+        setattr(target, "__lumora_host_port_types__", hp_tuple)
 
         if not hasattr(target, "reconcile"):
 

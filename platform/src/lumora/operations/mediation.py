@@ -5,11 +5,11 @@ from enum import StrEnum
 
 from lumora.catalog import OperationDescriptor
 from lumora.operations.errors import MediationContainmentError
-from lumora.sdk import EffectiveShape, Mediation, TrustTier
+from lumora.sdk import EffectiveShape, Mediation, SshTransport, TrustTier, get_host_port_metadata
 
 DEFAULT_PRIVILEGED_HOST_PORTS: frozenset[str] = frozenset(
     {
-        "lumora.host.ssh_transport@1",
+        get_host_port_metadata(SshTransport).key,
     }
 )
 

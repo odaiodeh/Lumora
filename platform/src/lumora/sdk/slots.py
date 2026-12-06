@@ -35,6 +35,14 @@ class ApprovalPolicy(StrEnum):
     REQUIRED = "required"
     ON_UNSAFE = "on_unsafe"
 
+    def requires_approval(self, effects: Effects) -> bool:
+        """Return True when this policy requires explicit approval for an effect class."""
+        if self is ApprovalPolicy.REQUIRED:
+            return True
+        if self is ApprovalPolicy.ON_UNSAFE:
+            return effects is not Effects.PURE
+        return False
+
 
 class RetryPolicy(SdkModel):
     """Operation-only retry policy bounded by K-10 RE-10 dispatch-phase rules."""

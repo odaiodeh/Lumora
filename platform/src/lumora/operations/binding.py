@@ -14,7 +14,8 @@ from referencing.exceptions import Unresolvable
 from lumora.catalog import Catalog
 from lumora.catalog.shapes import validate_self_contained_schema
 from lumora.operations.errors import OperationValidationError
-from lumora.sdk import OperationContext, is_host_port
+from lumora.resources.lifecycle import resolve_declared_host_port_kwargs
+from lumora.sdk import OperationContext
 
 _STRICT_TYPE_CHECKER = Draft202012Validator.TYPE_CHECKER.redefine(
     "integer",
@@ -41,25 +42,6 @@ def validate_against_local_schema(
         raise error_cls(f"{label} failed schema validation: {exc}") from None
 
 
-def _resolve_param_annotation(fn: Any, param: inspect.Parameter) -> Any:
-    ann = param.annotation
-    if ann is inspect.Parameter.empty:
-        return None
-    if isinstance(ann, annotationlib.ForwardRef):
-        ann = ann.__forward_arg__
-    if not isinstance(ann, str):
-        return ann
-    parts = ann.strip().split(".")
-    if not parts or not all(part.isidentifier() for part in parts):
-        return None
-    current: Any = (getattr(fn, "__globals__", None) or {}).get(parts[0])
-    for attr in parts[1:]:
-        if current is None:
-            return None
-        current = getattr(current, attr, None)
-    return current
-
-
 def build_host_port_kwargs(
     fn: Any,
     *,
@@ -69,50 +51,15 @@ def build_host_port_kwargs(
     owner_label: str,
 ) -> dict[str, Any]:
     """Bind verified, keyword-only @host_port instances for an Operation callable."""
-    sig = inspect.signature(fn, annotation_format=annotationlib.Format.FORWARDREF)
-    params = sig.parameters
-    kwargs: dict[str, Any] = {}
-    short_owners: dict[str, list[str]] = {}
-    for hp_key in required_host_ports:
-        short = hp_key.split("@", 1)[0].split(".")[-1]
-        short_owners.setdefault(short, []).append(hp_key)
-
-    for hp_key in required_host_ports:
-        if hp_key not in available_host_ports:
-            raise OperationValidationError(
-                f"{owner_label} requires @host_port {hp_key!r}, which was not supplied"
-            )
-        hp_instance = available_host_ports[hp_key]
-        hp_proto = catalog.runtime_host_port(hp_key)
-        if not isinstance(hp_instance, hp_proto):
-            raise OperationValidationError(
-                f"Supplied @host_port {hp_key!r} does not satisfy {hp_proto.__name__}"
-            )
-        short = hp_key.split("@", 1)[0].split(".")[-1]
-        matched: str | None = None
-        if hp_key in params:
-            matched = hp_key
-        elif short in params:
-            if len(short_owners[short]) > 1:
-                raise OperationValidationError(
-                    f"{owner_label} has ambiguous host port name {short!r}"
-                )
-            matched = short
-        if matched is None:
-            continue
-        param = params[matched]
-        if param.kind is not inspect.Parameter.KEYWORD_ONLY:
-            raise OperationValidationError(
-                f"{owner_label} host port parameter {matched!r} must be keyword-only"
-            )
-        annotated = _resolve_param_annotation(fn, param)
-        if isinstance(annotated, type) and is_host_port(annotated):
-            if not isinstance(hp_instance, annotated):
-                raise OperationValidationError(
-                    f"Supplied @host_port {hp_key!r} does not satisfy {annotated.__name__}"
-                )
-        kwargs[matched] = hp_instance
-    return kwargs
+    return resolve_declared_host_port_kwargs(
+        fn,
+        declared_host_ports=required_host_ports,
+        available_host_ports=available_host_ports,
+        catalog=catalog,
+        owner_label=owner_label,
+        error_cls=OperationValidationError,
+        mismatch_error_cls=OperationValidationError,
+    )
 
 
 def call_operation_fn(

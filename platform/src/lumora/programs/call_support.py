@@ -15,6 +15,7 @@ from lumora.operations import (
     OperationExecutionError,
     OperationInvoker,
     OperationOutcomeUnknownError,
+    OperationReconciliationError,
     OperationValidationError,
     evaluate_delivery_failure,
 )
@@ -22,7 +23,6 @@ from lumora.operations.context import ApprovalHandler
 from lumora.programs.errors import ProgramExecutionError, ProgramValidationError
 from lumora.programs.ports import ExecutionBudgetHook
 from lumora.sdk import (
-    ApprovalPolicy,
     ApprovalRequest,
     CallBinding,
     CallInfo,
@@ -34,8 +34,11 @@ from lumora.sdk import (
     OperationBinding,
     ProgramBinding,
     ReconcileOutcome,
+    ReconcileResult,
     Slot,
 )
+
+JSON_CONTRACT_KEY = "lumora.json@1"
 
 
 def unwrap_slot(slot_or_binding: Slot[Any] | CallBinding) -> tuple[CallBinding, str | None]:
@@ -81,10 +84,7 @@ async def enforce_binding_approval(
     call_key: str,
 ) -> None:
     """Enforce OperationBinding.approval_policy fail-closed before dispatch."""
-    needs_approval = binding.approval_policy is ApprovalPolicy.REQUIRED or (
-        binding.approval_policy is ApprovalPolicy.ON_UNSAFE and effects is not Effects.PURE
-    )
-    if not needs_approval:
+    if not binding.approval_policy.requires_approval(effects):
         return
     if approval_handler is None:
         raise ProgramExecutionError(
@@ -144,7 +144,7 @@ def resolve_slot_adapter(
     slot_contract: str | None,
 ) -> ContractAdapter | None:
     """Return ContractAdapter if slot_contract requires adaptation, or raise if incompatible."""
-    if slot_contract is None or slot_contract == "lumora.json@1":
+    if slot_contract is None or slot_contract == JSON_CONTRACT_KEY:
         return None
     if catalog.contract_satisfies(target_contract, slot_contract):
         return None
@@ -251,6 +251,45 @@ async def _settle_success(
     )
 
 
+async def finalize_reconcile_result(
+    rec: ReconcileResult,
+    *,
+    original_failure: ExecutionFailure,
+    budget_hook: ExecutionBudgetHook | None,
+    execution_id: str,
+    call_key: str,
+    attempt: int,
+) -> JsonValue:
+    """Reconcile budget hold for terminal SUCCEEDED/FAILED outcomes and return or raise cleanly."""
+    if (
+        rec.outcome in (ReconcileOutcome.SUCCEEDED, ReconcileOutcome.FAILED)
+        and budget_hook is not None
+        and (rec.actual_cost_microusd is not None or rec.actual_tokens is not None)
+    ):
+        await budget_hook.reconcile_hold(
+            execution_id=execution_id,
+            call_key=call_key,
+            attempt=attempt,
+            actual_cost_microusd=(
+                int(rec.actual_cost_microusd) if rec.actual_cost_microusd is not None else None
+            ),
+            actual_tokens=int(rec.actual_tokens) if rec.actual_tokens is not None else None,
+            receipt_id=f"reconcile:{execution_id}:{call_key}:{attempt}",
+        )
+    if rec.outcome is ReconcileOutcome.SUCCEEDED:
+        return rec.output
+    if rec.outcome is ReconcileOutcome.FAILED:
+        raise OperationReconciliationError(
+            ExecutionFailure(
+                kind=FailureKind.EXECUTION_ERROR,
+                message=rec.message or original_failure.message,
+                dispatch_phase=DispatchPhase.DISPATCHED,
+                retryable=False,
+            )
+        ) from None
+    raise OperationOutcomeUnknownError(original_failure) from None
+
+
 async def _reconcile_local_attempt(
     *,
     invoker: OperationInvoker,
@@ -264,26 +303,15 @@ async def _reconcile_local_attempt(
     budget_hook: ExecutionBudgetHook | None,
     failure: ExecutionFailure,
 ) -> JsonValue:
-    reconcile_ctx = LocalOperationContext(call, redactor=attempt_ctx.redactor)
     rec = await invoker.reconcile(
         binding.operation_key, config=binding.config, input_data=input_dict,
         call=call, owner_id=owner_id, placement=placement, host_ports=host_ports,
-        context=reconcile_ctx,
+        context=LocalOperationContext(call, redactor=attempt_ctx.redactor),
     )
-    if rec.outcome is ReconcileOutcome.SUCCEEDED:
-        if budget_hook is not None and (
-            rec.actual_cost_microusd is not None or rec.actual_tokens is not None
-        ):
-            await budget_hook.reconcile_hold(
-                execution_id=call.execution_id, call_key=call.call_key, attempt=call.attempt,
-                actual_cost_microusd=(
-                    int(rec.actual_cost_microusd) if rec.actual_cost_microusd is not None else None
-                ),
-                actual_tokens=int(rec.actual_tokens) if rec.actual_tokens is not None else None,
-                receipt_id=f"reconcile:{call.execution_id}:{call.call_key}:{call.attempt}",
-            )
-        return rec.output
-    raise OperationOutcomeUnknownError(failure) from None
+    return await finalize_reconcile_result(
+        rec, original_failure=failure, budget_hook=budget_hook,
+        execution_id=call.execution_id, call_key=call.call_key, attempt=call.attempt,
+    )
 
 
 async def _settle_failure(
@@ -365,27 +393,15 @@ async def run_local_operation_loop(
     attempt = 1
     while True:
         call, ctx, eff_timeout = await _prepare_attempt(
-            root_execution_id=root_execution_id,
-            execution_id=execution_id,
-            call_key=call_key,
-            occ_key=occ_key,
-            attempt=attempt,
-            timeout_seconds=timeout_seconds,
-            approval_handler=approval_handler,
-            budget_hook=budget_hook,
+            root_execution_id=root_execution_id, execution_id=execution_id, call_key=call_key,
+            occ_key=occ_key, attempt=attempt, timeout_seconds=timeout_seconds,
+            approval_handler=approval_handler, budget_hook=budget_hook,
         )
         try:
             res = await _run_attempt_once(
-                invoker=invoker,
-                binding=binding,
-                input_dict=input_dict,
-                call=call,
-                ctx=ctx,
-                owner_id=owner_id,
-                placement=placement,
-                host_ports=host_ports,
-                eff_timeout=eff_timeout,
-                budget_hook=budget_hook,
+                invoker=invoker, binding=binding, input_dict=input_dict, call=call, ctx=ctx,
+                owner_id=owner_id, placement=placement, host_ports=host_ports,
+                eff_timeout=eff_timeout, budget_hook=budget_hook,
             )
             events_sink.extend(dict(ev) for ev in res.events)
             return res.output
@@ -399,7 +415,8 @@ async def run_local_operation_loop(
                 supports_reconcile=desc.supports_reconcile,
             )
             if dec.action in (DeliveryAction.RETRY_PRE_DISPATCH, DeliveryAction.RETRY_SAFE):
-                assert dec.next_attempt is not None
+                if dec.next_attempt is None:
+                    raise OperationOutcomeUnknownError(dec.failure) from None
                 if dec.backoff_seconds and dec.backoff_seconds > 0:
                     if budget_hook is not None:
                         await budget_hook.bounded_sleep(dec.backoff_seconds, sleep_fn)

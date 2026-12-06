@@ -10,11 +10,23 @@ from support.testing_plugin import PLUGIN as TESTING_PLUGIN
 from support.testing_plugin import TestingJsonContract, TestingPayload
 
 from lumora.bootstrap.v4 import build_v4_catalog
+from lumora.budgets import (
+    BudgetExceededError,
+    BudgetExhaustionMode,
+    BudgetScope,
+    BudgetScopeChain,
+    InMemoryBudgetLedger,
+    LedgerBudgetHook,
+    LedgerEntryKey,
+    LedgerEntryStatus,
+)
 from lumora.operations import (
     ExecutionPlacement,
     MediationContainmentError,
+    OperationExecutionError,
     OperationInvoker,
     OperationOutcomeUnknownError,
+    OperationReconciliationError,
 )
 from lumora.programs import (
     CallStep,
@@ -28,9 +40,13 @@ from lumora.programs import (
 from lumora.resources.store import InMemoryResourceStore
 from lumora.sdk import (
     ApprovalPolicy,
+    BudgetReport,
     Contract,
     ContractAdapter,
+    DispatchPhase,
     Effects,
+    ExecutionFailure,
+    FailureKind,
     Mediation,
     OperationBinding,
     OperationContext,
@@ -38,6 +54,8 @@ from lumora.sdk import (
     ProgramBinding,
     ProgramCallOptions,
     ProgramRuntime,
+    ReconcileOutcome,
+    ReconcileResult,
     Slot,
     contract,
     coordinator_type,
@@ -287,3 +305,107 @@ async def test_slot_adapter_transforms_input_and_output_at_runtime():
         {"text": "hello"},
     )
     assert out == {"result": "HELLO"}
+
+
+@pytest.mark.asyncio
+async def test_reconcile_failed_releases_budget_hold_and_call_budget_cap_enforced():
+    class _Empty(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+    @operation_type(
+        "t_rec_fail.op@1",
+        implements=TestingJsonContract,
+        config=_Empty,
+        effects=Effects.RECONCILABLE,
+        mediation=Mediation.FULL,
+    )
+    class _RecFailOp:
+        @staticmethod
+        async def execute(
+            input_data: TestingPayload, cfg: _Empty, deps: Mapping[str, Any], ctx: OperationContext
+        ):
+            del input_data, cfg, deps, ctx
+            raise OperationExecutionError(
+                ExecutionFailure(
+                    kind=FailureKind.EXECUTION_ERROR,
+                    message="network lost after send",
+                    dispatch_phase=DispatchPhase.UNKNOWN,
+                    retryable=False,
+                )
+            )
+
+        @staticmethod
+        async def reconcile(
+            input_data: TestingPayload, cfg: _Empty, deps: Mapping[str, Any], ctx: OperationContext
+        ) -> ReconcileResult:
+            del input_data, cfg, deps, ctx
+            return ReconcileResult(
+                outcome=ReconcileOutcome.FAILED,
+                message="confirmed not charged",
+                actual_cost_microusd=0,
+                actual_tokens=0,
+            )
+
+    @operation_type(
+        "t_rec_fail.charge@1",
+        implements=TestingJsonContract,
+        config=_Empty,
+        effects=Effects.PURE,
+        mediation=Mediation.FULL,
+    )
+    class _ChargeOp:
+        @staticmethod
+        async def execute(
+            input_data: TestingPayload, cfg: _Empty, deps: Mapping[str, Any], ctx: OperationContext
+        ):
+            del cfg, deps
+            await ctx.budget.record_usage(BudgetReport(cost_microusd=int(input_data.data["cost"])))
+            return TestingPayload(data={"charged": True})
+
+    cat = _catalog_with_testing()
+    cat.register_plugin(
+        Plugin(key="t_rec_fail", version="1.0.0", operations=(_RecFailOp, _ChargeOp))
+    )
+    cat.validate()
+    ledger = InMemoryBudgetLedger()
+    await ledger.create_root_scope(
+        BudgetScope(
+            scope_id="root_rec",
+            root_execution_id="exec-rec",
+            max_cost_microusd=1_000,
+            exhaustion_mode=BudgetExhaustionMode.FAIL_FAST,
+        )
+    )
+    chain = BudgetScopeChain(
+        root_execution_id="exec-rec",
+        scope_ids=("root_rec",),
+        effective_exhaustion_mode=BudgetExhaustionMode.FAIL_FAST,
+    )
+    hook = LedgerBudgetHook(ledger=ledger, chain=chain, default_estimate_microusd=200)
+    rt = LocalProgramRuntime(
+        cat,
+        OperationInvoker(cat, InMemoryResourceStore()),
+        owner_id="user:alice",
+        execution_id="exec-rec",
+        root_execution_id="exec-rec",
+        budget_hook=hook,
+    )
+    with pytest.raises(OperationReconciliationError, match="confirmed not charged"):
+        await rt.invoke(
+            OperationBinding(operation_key="t_rec_fail.op@1", config={}),
+            {"data": {}},
+            options=ProgramCallOptions(call_key="rec-call"),
+        )
+    entry = await ledger.get_entry(
+        "exec-rec", LedgerEntryKey(execution_id="exec-rec", call_key="rec-call", attempt=1)
+    )
+    assert entry is not None and entry.status is LedgerEntryStatus.SETTLED_RECONCILED
+    assert entry.settled_microusd == 0
+
+    # ProgramCallOptions.budget_cap_microusd caps the operation below the root scope ceiling!
+    with pytest.raises(BudgetExceededError):
+        await rt.invoke(
+            OperationBinding(operation_key="t_rec_fail.charge@1", config={}),
+            {"data": {"cost": 100}},
+            options=ProgramCallOptions(call_key="capped-call", budget_cap_microusd=50),
+        )

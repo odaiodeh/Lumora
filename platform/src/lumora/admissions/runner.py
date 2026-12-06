@@ -23,6 +23,7 @@ from lumora.executions.budgets import WorkBudgetRepository
 from lumora.executions.domain.budgets import WorkBudget, WorkKind, WorkReservation
 from lumora.operations import ExecutionPlacement, OperationInvoker
 from lumora.operations.context import ApprovalHandler
+from lumora.programs.occurrences import OccurrenceRegistry
 from lumora.programs.revisions.drift import detect_revision_drift
 from lumora.programs.revisions.manifest import RevisionManifest
 from lumora.programs.runtime import LocalProgramRuntime
@@ -84,6 +85,7 @@ class AdmittedExecutionRunner:
         invoker: OperationInvoker,
         budget_ledger: BudgetLedger | None = None,
         work_budgets: WorkBudgetRepository | None = None,
+        occurrence_registry: OccurrenceRegistry | None = None,
         host_placement: ExecutionPlacement = ExecutionPlacement.TRUSTED,
         clock_ms: Callable[[], int] | None = None,
     ) -> None:
@@ -94,6 +96,7 @@ class AdmittedExecutionRunner:
         self._invoker = invoker
         self._budget_ledger = budget_ledger
         self._work_budgets = work_budgets
+        self._occurrences = occurrence_registry
         self._host_placement = host_placement
         self._clock_ms = clock_ms
         self._claims = _ExecutionClaimRegistry()
@@ -257,6 +260,8 @@ class AdmittedExecutionRunner:
                     host_ports=ports,
                     approval_handler=approval_handler,
                     budget_hook=budget_hook,
+                    occurrence_registry=self._occurrences,
+                    occurrence_owner_id=record.principal_id,
                     clock_ms=self._clock_ms,
                 )
                 dispatched = True

@@ -81,11 +81,14 @@ class MonotonicDeadlineTracker:
         *,
         remaining_ms: int,
         monotonic: Callable[[], float] | None = None,
+        clock_ms: Callable[[], int] | None = None,
     ) -> None:
         if isinstance(remaining_ms, bool) or not isinstance(remaining_ms, int):
             raise BudgetValidationError("remaining_ms must be an exact integer")
         self._monotonic = monotonic or time.monotonic
         self._started = self._monotonic()
+        self._clock_ms = clock_ms
+        self._initial_clock_ms = clock_ms() if clock_ms is not None else None
         self._budget_seconds = max(0, remaining_ms) / 1000.0
 
     @classmethod
@@ -95,17 +98,23 @@ class MonotonicDeadlineTracker:
         deadline_epoch_ms: int,
         now_epoch_ms: int,
         monotonic: Callable[[], float] | None = None,
+        clock_ms: Callable[[], int] | None = None,
     ) -> MonotonicDeadlineTracker:
         remaining_ms = deadline_epoch_ms - now_epoch_ms
         if remaining_ms <= 0:
             raise DeadlineExceededError(
                 f"Authoritative execution deadline {deadline_epoch_ms} already expired"
             )
-        return cls(remaining_ms=remaining_ms, monotonic=monotonic)
+        return cls(remaining_ms=remaining_ms, monotonic=monotonic, clock_ms=clock_ms)
 
     def remaining_seconds(self) -> float:
-        elapsed = max(0.0, self._monotonic() - self._started)
-        return max(0.0, self._budget_seconds - elapsed)
+        mono_elapsed = max(0.0, self._monotonic() - self._started)
+        clock_elapsed = (
+            max(0.0, (self._clock_ms() - self._initial_clock_ms) / 1000.0)
+            if self._clock_ms is not None and self._initial_clock_ms is not None
+            else 0.0
+        )
+        return max(0.0, self._budget_seconds - max(mono_elapsed, clock_elapsed))
 
     def is_expired(self) -> bool:
         return self.remaining_seconds() <= 0.0

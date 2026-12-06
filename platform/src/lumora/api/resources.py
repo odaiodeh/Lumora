@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from lumora.api.dependencies import HttpServices, authenticated, get_services
+from lumora.api.dependencies import HttpServices, authenticated, get_services, owner_key
 from lumora.catalog import Catalog, TrustTierViolationError, UnknownDescriptorError
 from lumora.resources.errors import (
     CyclicResourceError,
@@ -47,11 +47,6 @@ class ProbeInlineResourceRequest(BaseModel):
     type_key: str = Field(alias="type", min_length=1)
     config: dict[str, JsonValue] = Field(default_factory=dict)
     timeout_seconds: float = Field(default=10.0, gt=0, le=60.0)
-
-
-def _owner_key(caller: Identity) -> str:
-    """Canonical owner key distinguishing users from teams with identical IDs."""
-    return f"{caller.type.value}:{caller.id}"
 
 
 def _translate_error(exc: Exception) -> HTTPException:
@@ -120,7 +115,7 @@ async def list_v4_resources(
 ) -> ResourceLibraryPage:
     try:
         return await library.list(
-            _owner_key(caller),
+            owner_key(caller),
             provides=provides,
             type_key=type_key,
             offset=offset,
@@ -152,7 +147,7 @@ async def create_v4_resource(
 ) -> ResourcePublicView:
     try:
         return await library.create(
-            _owner_key(caller),
+            owner_key(caller),
             type_key=body.type_key,
             name=body.name,
             config=body.config,
@@ -172,7 +167,7 @@ async def probe_v4_inline(
         return await probe_service.probe_config(
             body.type_key,
             body.config,
-            owner_id=_owner_key(caller),
+            owner_id=owner_key(caller),
             host_ports=host_ports,
             timeout_seconds=body.timeout_seconds,
         )
@@ -187,7 +182,7 @@ async def get_v4_resource(
     library: Annotated[ResourceLibraryService, Depends(_require_library)],
 ) -> ResourcePublicView:
     try:
-        return await library.get(resource_id, owner_id=_owner_key(caller))
+        return await library.get(resource_id, owner_id=owner_key(caller))
     except Exception as exc:
         raise _translate_error(exc) from None
 
@@ -202,7 +197,7 @@ async def update_v4_resource(
     try:
         return await library.update(
             resource_id,
-            _owner_key(caller),
+            owner_key(caller),
             config=body.config,
             name=body.name,
             expected_version=body.expected_version,
@@ -219,7 +214,7 @@ async def delete_v4_resource(
     expected_version: Annotated[int | None, Query(ge=1)] = None,
 ) -> Response:
     try:
-        await library.delete(resource_id, _owner_key(caller), expected_version=expected_version)
+        await library.delete(resource_id, owner_key(caller), expected_version=expected_version)
     except Exception as exc:
         raise _translate_error(exc) from None
     return Response(status_code=204)
@@ -236,7 +231,7 @@ async def probe_v4_saved(
     try:
         return await probe_service.probe_saved(
             resource_id,
-            owner_id=_owner_key(caller),
+            owner_id=owner_key(caller),
             host_ports=host_ports,
             timeout_seconds=timeout_seconds,
         )

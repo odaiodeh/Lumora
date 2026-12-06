@@ -90,34 +90,42 @@ class ContractAdapter(SdkModel):
             ("output_mapping", self.output_mapping),
             ("event_mapping", self.event_mapping),
         ):
-            _validate_mapping_targets(mapping, mapping_name=mapping_name, adapter_key=self.key)
+            validate_disjoint_mapping_targets(
+                mapping, context=f"ContractAdapter {self.key!r} {mapping_name}"
+            )
         return self
 
 
-def _validate_mapping_targets(
-    mapping: Mapping[str, str],
-    *,
-    mapping_name: str,
-    adapter_key: str,
-) -> None:
+def check_mapping_targets(mapping: Mapping[str, str]) -> tuple[str, tuple[str, ...]] | None:
+    """Return ('invalid', (path,)) or ('overlap', (path_a, path_b)) if targets are malformed."""
     parsed_paths: list[tuple[str, tuple[str, ...]]] = []
     for target_path in mapping:
         parts = tuple(target_path.split("."))
         if not parts or any(not p.strip() for p in parts):
-            raise ValueError(
-                f"ContractAdapter {adapter_key!r} {mapping_name} has invalid target path "
-                f"{target_path!r}"
-            )
+            return ("invalid", (target_path,))
         parsed_paths.append((target_path, parts))
     parsed_paths.sort(key=lambda item: item[1])
     for idx in range(len(parsed_paths) - 1):
         path_a, parts_a = parsed_paths[idx]
         path_b, parts_b = parsed_paths[idx + 1]
         if len(parts_a) < len(parts_b) and parts_b[: len(parts_a)] == parts_a:
-            raise ValueError(
-                f"ContractAdapter {adapter_key!r} {mapping_name} has overlapping destination "
-                f"paths {path_a!r} and {path_b!r}"
-            )
+            return ("overlap", (path_a, path_b))
+    return None
+
+
+def validate_disjoint_mapping_targets(
+    mapping: Mapping[str, str],
+    *,
+    context: str = "mapping",
+) -> None:
+    """Validate that dotted destination paths in a mapping are well-formed and non-overlapping."""
+    err = check_mapping_targets(mapping)
+    if err is None:
+        return
+    kind, paths = err
+    if kind == "invalid":
+        raise ValueError(f"{context} has invalid target path {paths[0]!r}")
+    raise ValueError(f"{context} has overlapping destination paths {paths[0]!r} and {paths[1]!r}")
 
 
 def is_contract(obj: object) -> bool:
