@@ -194,25 +194,17 @@ def _failure_from_exception(
 
 
 async def _prepare_attempt(
-    *,
-    root_execution_id: str,
-    execution_id: str,
-    call_key: str,
-    occ_key: str,
-    attempt: int,
-    timeout_seconds: float | None,
-    approval_handler: ApprovalHandler | None,
-    budget_hook: ExecutionBudgetHook | None,
+    *, root_execution_id: str, execution_id: str, call_key: str, occ_key: str, attempt: int,
+    timeout_seconds: float | None, approval_handler: ApprovalHandler | None,
+    budget_hook: ExecutionBudgetHook | None, on_event: Callable[[Any], None] | None = None,
+    operation_key: str | None = None,
 ) -> tuple[CallInfo, LocalOperationContext, float | None]:
     deadline_ms: int | None = None
     attempt_budget = None
     call = CallInfo(
-        root_execution_id=root_execution_id,
-        execution_id=execution_id,
-        call_key=call_key,
-        attempt=attempt,
+        root_execution_id=root_execution_id, execution_id=execution_id, call_key=call_key,
+        attempt=attempt, occurrence_key=occ_key,
         deadline_epoch_ms=budget_hook.deadline_epoch_ms if budget_hook is not None else None,
-        occurrence_key=occ_key,
     )
     if budget_hook is not None:
         budget_hook.check_deadline()
@@ -224,15 +216,19 @@ async def _prepare_attempt(
             )
             effective_timeout = budget_hook.remaining_timeout(timeout_seconds)
         except BaseException:
-            await _settle_failure(
-                budget_hook, call=call, dispatch_phase=DispatchPhase.PRE_DISPATCH
-            )
+            await _settle_failure(budget_hook, call=call, dispatch_phase=DispatchPhase.PRE_DISPATCH)
             raise
     else:
         effective_timeout = timeout_seconds
     call = call.model_copy(update={"deadline_epoch_ms": deadline_ms})
+    bind = getattr(approval_handler, "bind_attempt", None)
+    eff_approval = (
+        bind(call, operation_key=operation_key)
+        if callable(bind) and operation_key is not None
+        else approval_handler
+    )
     ctx = LocalOperationContext(
-        call, approval_handler=approval_handler, budget_port=attempt_budget
+        call, approval_handler=eff_approval, budget_port=attempt_budget, on_event=on_event
     )
     return call, ctx, effective_timeout
 
@@ -387,6 +383,7 @@ async def run_local_operation_loop(
     events_sink: list[dict[str, JsonValue]],
     timeout_seconds: float | None,
     budget_hook: ExecutionBudgetHook | None = None,
+    on_event: Callable[[Any], None] | None = None,
 ) -> JsonValue:
     """Execute one local OperationBinding under RE-10 delivery/reconcile and B-03 budget rules."""
     desc = catalog.operation(binding.operation_key)
@@ -395,7 +392,8 @@ async def run_local_operation_loop(
         call, ctx, eff_timeout = await _prepare_attempt(
             root_execution_id=root_execution_id, execution_id=execution_id, call_key=call_key,
             occ_key=occ_key, attempt=attempt, timeout_seconds=timeout_seconds,
-            approval_handler=approval_handler, budget_hook=budget_hook,
+            approval_handler=approval_handler, budget_hook=budget_hook, on_event=on_event,
+            operation_key=binding.operation_key,
         )
         try:
             res = await _run_attempt_once(

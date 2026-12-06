@@ -29,6 +29,7 @@ V4_CANDIDATES=(
   "platform/src/lumora/api/programs.py"
   "platform/src/lumora/api/connections.py"
   "platform/src/lumora/api/admissions.py"
+  "platform/src/lumora/api/admissions_schemas.py"
   "platform/src/lumora/api/subscriptions.py"
   "platform/src/lumora/api/attempt_gateway.py"
   "platform/src/lumora/bootstrap/v4.py"

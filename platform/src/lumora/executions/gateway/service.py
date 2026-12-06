@@ -12,6 +12,7 @@ from lumora.budgets.models import LedgerEntryKey, LedgerEntryStatus
 from lumora.budgets.ports import BudgetLedger
 from lumora.catalog import Catalog
 from lumora.connections.broker import CredentialBroker
+from lumora.executions.gateway import models as gw_models
 from lumora.executions.gateway.budget_handler import GatewayBudgetHandler
 from lumora.executions.gateway.control import CancelFrame, ControlPollResponse
 from lumora.executions.gateway.credentials import GatewayCredentialHandler
@@ -22,29 +23,11 @@ from lumora.executions.gateway.errors import (
     GatewayPolicyDeniedError,
 )
 from lumora.executions.gateway.events_handler import GatewayEventsAndApprovalsHandler
+from lumora.executions.gateway.local_approval import GatewayLocalApprovalHandler
 from lumora.executions.gateway.memory_store import InMemoryAttemptStateStore
-from lumora.executions.gateway.models import (
-    ApprovalSubmissionResponse,
-    AttemptSessionInfo,
-    BudgetTopupRequest,
-    BudgetTopupResponse,
-    BudgetUsageRequest,
-    BudgetUsageResponse,
-    EgressProxyRequest,
-    EgressProxyResponse,
-    EmitEventsRequest,
-    EmitEventsResponse,
-    GatewayResourceView,
-    MintOAuthTokenRequest,
-    MintOAuthTokenResponse,
-    RedeemSecretRequest,
-    RedeemSecretResponse,
-    RequestApprovalHttp,
-    WorkflowCredentialRequest,
-    WorkflowCredentialResponse,
-)
 from lumora.executions.gateway.ports import (
     AttemptStateStore,
+    ExecutionApprovalRecord,
     StoredApprovalRecord,
     StoredAttemptSession,
     WorkflowCredentialIssuerPort,
@@ -296,7 +279,7 @@ class AttemptGateway:
         redactor = await self._hydrated_redactor_for(claims.token_id, raw_token)
         return session, record, redactor
 
-    async def get_session_info(self, raw_token: str) -> AttemptSessionInfo:
+    async def get_session_info(self, raw_token: str) -> gw_models.AttemptSessionInfo:
         """Authenticate active attempt and return authoritative placement, deadline, & budget."""
         session, record, _ = await self.authenticate(raw_token)
         deadline_ms = record.budget.deadline_epoch_ms if record.budget is not None else None
@@ -306,7 +289,7 @@ class AttemptGateway:
         )
         remaining_ms = max(0, effective_deadline_ms - self._clock_ms())
         remaining_uusd = await self._budget_handler.current_remaining_microusd(session, record)
-        return AttemptSessionInfo(
+        return gw_models.AttemptSessionInfo(
             token_id=session.claims.token_id,
             root_execution_id=session.claims.root_execution_id,
             execution_id=session.claims.execution_id,
@@ -342,41 +325,45 @@ class AttemptGateway:
         await self._state.set_status(token_id, "completed", mark_terminal=mark_terminal)
         self._evict_redactor(token_id)
 
-    async def get_resource_view(self, raw_token: str, resource_id: UUID) -> GatewayResourceView:
+    async def get_resource_view(
+        self, raw_token: str, resource_id: UUID
+    ) -> gw_models.GatewayResourceView:
         session, _, _ = await self.authenticate(raw_token)
         return await self._creds.get_resource_view(session, resource_id)
 
     async def redeem_secret(
-        self, raw_token: str, request: RedeemSecretRequest
-    ) -> RedeemSecretResponse:
+        self, raw_token: str, request: gw_models.RedeemSecretRequest
+    ) -> gw_models.RedeemSecretResponse:
         session, _, redactor = await self.authenticate(raw_token)
         return await self._creds.redeem_secret(session, redactor, request)
 
     async def mint_oauth_token(
-        self, raw_token: str, request: MintOAuthTokenRequest
-    ) -> MintOAuthTokenResponse:
+        self, raw_token: str, request: gw_models.MintOAuthTokenRequest
+    ) -> gw_models.MintOAuthTokenResponse:
         session, record, redactor = await self.authenticate(raw_token)
         return await self._creds.mint_oauth_token(session, record, redactor, request)
 
     async def proxy_egress(
-        self, raw_token: str, request: EgressProxyRequest
-    ) -> EgressProxyResponse:
+        self, raw_token: str, request: gw_models.EgressProxyRequest
+    ) -> gw_models.EgressProxyResponse:
         session, record, redactor = await self.authenticate(raw_token)
         return await self._creds.proxy_egress(session, record, redactor, request)
 
     async def issue_workflow_credential(
-        self, raw_token: str, request: WorkflowCredentialRequest
-    ) -> WorkflowCredentialResponse:
+        self, raw_token: str, request: gw_models.WorkflowCredentialRequest
+    ) -> gw_models.WorkflowCredentialResponse:
         session, _, redactor = await self.authenticate(raw_token)
         return await self._creds.issue_workflow_credential(session, redactor, request)
 
-    async def emit_events(self, raw_token: str, request: EmitEventsRequest) -> EmitEventsResponse:
+    async def emit_events(
+        self, raw_token: str, request: gw_models.EmitEventsRequest
+    ) -> gw_models.EmitEventsResponse:
         session, _, redactor = await self.authenticate(raw_token)
         return await self._events_handler.emit_events(session, redactor, request)
 
     async def request_approval(
-        self, raw_token: str, request: RequestApprovalHttp
-    ) -> ApprovalSubmissionResponse:
+        self, raw_token: str, request: gw_models.RequestApprovalHttp
+    ) -> gw_models.ApprovalSubmissionResponse:
         session, _, redactor = await self.authenticate(raw_token)
         return await self._events_handler.request_approval(session, redactor, request)
 
@@ -386,33 +373,43 @@ class AttemptGateway:
         return await self._events_handler.resolve_approval(token_id, approval_id, decision)
 
     async def resolve_approval_for_execution(
-        self, execution_id: str, approval_id: str, decision: ApprovalDecision
+        self, execution_id: str, approval_id: str, decision: ApprovalDecision,
+        *, token_id: str | None = None,
     ) -> StoredApprovalRecord:
         return await self._events_handler.resolve_approval_for_execution(
-            execution_id, approval_id, decision
+            execution_id, approval_id, decision, token_id=token_id
+        )
+
+    def create_local_approval_handler(self, record: AdmissionRecord) -> GatewayLocalApprovalHandler:
+        return GatewayLocalApprovalHandler(
+            state_store=self._state, record=record, clock_ms=self._clock_ms
+        )
+
+    async def list_approvals_for_execution(
+        self, execution_id: str, *, pending_only: bool = False
+    ) -> tuple[ExecutionApprovalRecord, ...]:
+        return await self._events_handler.list_approvals_for_execution(
+            execution_id, pending_only=pending_only
         )
 
     async def _cancel_scope_siblings(
         self, root_execution_id: str, scope_id: str, reason: str
     ) -> None:
-        targets = await self._state.list_active_sessions_for_scope(root_execution_id, scope_id)
-        now_ms = self._clock_ms()
-        for sess in targets:
+        now_ms, msg = self._clock_ms(), f"FAIL_FAST budget exhausted on scope {scope_id}: {reason}"
+        for sess in await self._state.list_active_sessions_for_scope(root_execution_id, scope_id):
             await self._state.publish_control(
-                sess.claims.token_id,
-                CancelFrame(reason=f"FAIL_FAST budget exhausted on scope {scope_id}: {reason}"),
-                now_epoch_ms=now_ms,
+                sess.claims.token_id, CancelFrame(reason=msg), now_epoch_ms=now_ms
             )
 
     async def request_budget_topup(
-        self, raw_token: str, request: BudgetTopupRequest
-    ) -> BudgetTopupResponse:
+        self, raw_token: str, request: gw_models.BudgetTopupRequest
+    ) -> gw_models.BudgetTopupResponse:
         session, record, _ = await self.authenticate(raw_token)
         return await self._budget_handler.request_topup(session, record, request)
 
     async def record_budget_usage(
-        self, raw_token: str, request: BudgetUsageRequest
-    ) -> BudgetUsageResponse:
+        self, raw_token: str, request: gw_models.BudgetUsageRequest
+    ) -> gw_models.BudgetUsageResponse:
         session, record, redactor = await self.authenticate(raw_token)
         return await self._budget_handler.record_usage(session, record, redactor, request)
 
@@ -425,12 +422,12 @@ class AttemptGateway:
         )
 
     def scrub_output(self, token_id: str, output: JsonValue) -> JsonValue:
-        redactor = self._taint_sets.get(token_id)
-        return redactor.redact_json(output) if redactor is not None else output
+        r = self._taint_sets.get(token_id)
+        return r.redact_json(output) if r is not None else output
 
     def scrub_error(self, token_id: str, message: str) -> str:
-        redactor = self._taint_sets.get(token_id)
-        return redactor.redact_text(message) if redactor is not None else message
+        r = self._taint_sets.get(token_id)
+        return r.redact_text(message) if r is not None else message
 
     async def scrub_output_for_attempt(self, token_id: str, output: JsonValue) -> JsonValue:
         return (await self._hydrated_redactor_for(token_id)).redact_json(output)
@@ -440,6 +437,11 @@ class AttemptGateway:
 
     async def recorded_events(self, token_id: str) -> tuple[RecordedEvent, ...]:
         return await self._state.list_events(token_id)
+
+    async def list_events_for_execution(
+        self, execution_id: str
+    ) -> tuple[tuple[str, RecordedEvent, int], ...]:
+        return await self._state.list_events_for_execution(execution_id)
 
     async def recorded_approvals(self, token_id: str) -> tuple[StoredApprovalRecord, ...]:
         return await self._state.list_approvals(token_id)

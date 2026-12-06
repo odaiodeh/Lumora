@@ -6,7 +6,7 @@ import secrets
 from collections.abc import Callable
 
 from lumora.executions.gateway.control import ApprovalFrame
-from lumora.executions.gateway.errors import GatewayAccessDeniedError
+from lumora.executions.gateway.errors import GatewayAccessDeniedError, GatewayConflictError
 from lumora.executions.gateway.models import (
     ApprovalSubmissionResponse,
     EmitEventsRequest,
@@ -15,6 +15,7 @@ from lumora.executions.gateway.models import (
 )
 from lumora.executions.gateway.ports import (
     AttemptStateStore,
+    ExecutionApprovalRecord,
     StoredApprovalRecord,
     StoredAttemptSession,
 )
@@ -107,12 +108,25 @@ class GatewayEventsAndApprovalsHandler:
         )
 
     async def resolve_approval(
-        self, token_id: str, approval_id: str, decision: ApprovalDecision
+        self,
+        token_id: str,
+        approval_id: str,
+        decision: ApprovalDecision,
+        *,
+        require_active: bool = False,
     ) -> StoredApprovalRecord:
         updated, newly_decided = await self._state.resolve_approval(
-            token_id, approval_id, decision
+            token_id, approval_id, decision, require_active=require_active
         )
-        if newly_decided:
+        should_publish = newly_decided
+        if not should_publish:
+            poll = await self._state.read_control_after(token_id, 0, limit=1000)
+            already = any(
+                isinstance(env.frame, ApprovalFrame) and env.frame.approval_id == approval_id
+                for env in poll.frames
+            )
+            should_publish = not already
+        if should_publish:
             await self._state.publish_control(
                 token_id,
                 ApprovalFrame(approval_id=approval_id, decision=decision),
@@ -121,13 +135,41 @@ class GatewayEventsAndApprovalsHandler:
         return updated
 
     async def resolve_approval_for_execution(
-        self, execution_id: str, approval_id: str, decision: ApprovalDecision
+        self,
+        execution_id: str,
+        approval_id: str,
+        decision: ApprovalDecision,
+        *,
+        token_id: str | None = None,
     ) -> StoredApprovalRecord:
-        token_id = await self._state.get_active_token_for_execution(
+        if token_id is not None:
+            session = await self._state.get_session(token_id)
+            if session is None or session.claims.execution_id != execution_id:
+                raise GatewayAccessDeniedError(
+                    f"Attempt {token_id!r} does not belong to execution {execution_id!r}"
+                )
+            return await self.resolve_approval(
+                token_id, approval_id, decision, require_active=True
+            )
+        active_tokens = await self._state.list_active_tokens_for_execution(
             execution_id, approval_id=approval_id
         )
-        if token_id is None:
+        if not active_tokens:
             raise GatewayAccessDeniedError(
                 f"No active approval {approval_id!r} found for execution {execution_id!r}"
             )
-        return await self.resolve_approval(token_id, approval_id, decision)
+        if len(active_tokens) > 1:
+            raise GatewayConflictError(
+                f"Ambiguous approval_id {approval_id!r} across {len(active_tokens)} active "
+                "attempts; supply token_id"
+            )
+        return await self.resolve_approval(
+            active_tokens[0], approval_id, decision, require_active=True
+        )
+
+    async def list_approvals_for_execution(
+        self, execution_id: str, *, pending_only: bool = False
+    ) -> tuple[ExecutionApprovalRecord, ...]:
+        return await self._state.list_approvals_for_execution(
+            execution_id, pending_only=pending_only
+        )

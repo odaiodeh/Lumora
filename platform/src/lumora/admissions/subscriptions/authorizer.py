@@ -2,6 +2,7 @@
 
 from uuid import UUID
 
+from lumora.admissions.models import AdmissionRecord
 from lumora.admissions.ports import ProgramExecutionAuthorizer
 from lumora.admissions.subscriptions.ports import SubscriptionStore
 
@@ -81,3 +82,33 @@ class SubscriptionPrincipalAuthorizer:
                 program_owner_id=program_owner_id,
             )
         return False
+
+    async def can_observe(
+        self,
+        *,
+        tenant_id: str,
+        observer_id: str,
+        record: AdmissionRecord,
+    ) -> bool:
+        """Allow a subscription owner read-only observation of their svc:* dispatched runs."""
+        if record.tenant_id != tenant_id:
+            return False
+        if record.principal_id == observer_id:
+            return True
+        if not record.principal_id.startswith("svc:"):
+            return False
+        subs = await self._store.list_by_owner(tenant_id=tenant_id, owner_id=observer_id)
+        return any(
+            sub.run_as.principal_id == record.principal_id and sub.program_id == record.program_id
+            for sub in subs
+        )
+
+    async def observable_service_principals(
+        self,
+        *,
+        tenant_id: str,
+        observer_id: str,
+    ) -> tuple[str, ...]:
+        """Return unique svc:* principals bound to Subscriptions owned by observer_id."""
+        subs = await self._store.list_by_owner(tenant_id=tenant_id, owner_id=observer_id)
+        return tuple(sorted({sub.run_as.principal_id for sub in subs}))

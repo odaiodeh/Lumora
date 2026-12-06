@@ -10,7 +10,11 @@ from lumora.executions.gateway.control import (
     ControlPollResponse,
 )
 from lumora.executions.gateway.errors import AttemptTokenError, GatewayConflictError
-from lumora.executions.gateway.ports import StoredApprovalRecord, StoredAttemptSession
+from lumora.executions.gateway.ports import (
+    ExecutionApprovalRecord,
+    StoredApprovalRecord,
+    StoredAttemptSession,
+)
 from lumora.operations.context import RecordedEvent
 from lumora.sdk import ApprovalDecision, BudgetReport
 
@@ -107,16 +111,25 @@ class InMemoryAttemptStateStore:
                 for s in self._sessions.values()
             )
 
-    async def get_active_token_for_execution(
+    def _is_active_locked(self, tid: str, sess: StoredAttemptSession) -> bool:
+        if sess.status != "active":
+            return False
+        fence = self._fences.get((sess.claims.execution_id, sess.claims.call_key))
+        return fence is not None and not fence.terminal and fence.active_token_id == tid
+
+    async def list_active_tokens_for_execution(
         self, execution_id: str, *, approval_id: str
-    ) -> str | None:
+    ) -> tuple[str, ...]:
         async with self._lock:
+            matches: list[str] = []
             for tid, sess in self._sessions.items():
-                if sess.claims.execution_id != execution_id or sess.status != "active":
+                if sess.claims.execution_id != execution_id:
+                    continue
+                if not self._is_active_locked(tid, sess):
                     continue
                 if approval_id in self._approvals.get(tid, {}):
-                    return tid
-            return None
+                    matches.append(tid)
+            return tuple(matches)
 
     async def list_active_sessions_for_scope(
         self, root_execution_id: str, scope_id: str
@@ -227,6 +240,22 @@ class InMemoryAttemptStateStore:
         async with self._lock:
             return tuple(self._events.get(token_id, ()))
 
+    async def list_events_for_execution(
+        self, execution_id: str
+    ) -> tuple[tuple[str, RecordedEvent, int], ...]:
+        async with self._lock:
+            matching = [
+                sess
+                for sess in self._sessions.values()
+                if sess.claims.execution_id == execution_id
+            ]
+            matching.sort(key=lambda s: (s.created_at_epoch_ms, s.claims.token_id))
+            out: list[tuple[str, RecordedEvent, int]] = []
+            for sess in matching:
+                for ev in self._events.get(sess.claims.token_id, ()):
+                    out.append((sess.claims.call_key, ev, sess.created_at_epoch_ms))
+            return tuple(out)
+
     async def upsert_approval(
         self, token_id: str, approval: StoredApprovalRecord
     ) -> StoredApprovalRecord:
@@ -244,11 +273,21 @@ class InMemoryAttemptStateStore:
             return stored.model_copy(deep=True)
 
     async def resolve_approval(
-        self, token_id: str, approval_id: str, decision: ApprovalDecision
+        self,
+        token_id: str,
+        approval_id: str,
+        decision: ApprovalDecision,
+        *,
+        require_active: bool = False,
     ) -> tuple[StoredApprovalRecord, bool]:
         async with self._lock:
-            if token_id not in self._sessions:
+            sess = self._sessions.get(token_id)
+            if sess is None:
                 raise AttemptTokenError(f"Unknown AttemptToken session {token_id!r}")
+            if require_active and not self._is_active_locked(token_id, sess):
+                raise GatewayConflictError(
+                    f"Attempt {token_id!r} is no longer active; approval {approval_id!r} expired"
+                )
             bucket = self._approvals.get(token_id, {})
             existing = bucket.get(approval_id)
             if existing is None:
@@ -275,6 +314,22 @@ class InMemoryAttemptStateStore:
             return tuple(
                 item.model_copy(deep=True) for item in self._approvals.get(token_id, {}).values()
             )
+
+    async def list_approvals_for_execution(
+        self, execution_id: str, *, pending_only: bool = False
+    ) -> tuple[ExecutionApprovalRecord, ...]:
+        async with self._lock:
+            results: list[ExecutionApprovalRecord] = []
+            for tid, sess in self._sessions.items():
+                if sess.claims.execution_id != execution_id:
+                    continue
+                active = self._is_active_locked(tid, sess)
+                for item in self._approvals.get(tid, {}).values():
+                    rec = ExecutionApprovalRecord.from_session(sess, item, is_active=active)
+                    if pending_only and rec.status != "pending":
+                        continue
+                    results.append(rec)
+            return tuple(results)
 
     async def next_topup_seq(self, token_id: str) -> int:
         async with self._lock:

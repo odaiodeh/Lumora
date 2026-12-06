@@ -1,9 +1,15 @@
 """Narrow persistence, authorization, and downward policy ports for lumora.admissions (DP7c)."""
 
-from typing import Any, Protocol
+from collections.abc import Collection, Sequence
+from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
-from lumora.admissions.models import AdmissionRecord, AdmitExecutionRequest
+from lumora.admissions.models import (
+    AdmissionRecord,
+    AdmitExecutionRequest,
+    ExecutionLifecycleRecord,
+    ExecutionRunStatus,
+)
 from lumora.programs.revisions.manifest import (
     PinnedOperationBinding,
     PinnedResourceRef,
@@ -12,7 +18,7 @@ from lumora.programs.revisions.manifest import (
 
 
 class AdmissionStore(Protocol):
-    """Immutable persistence port for AdmissionRecord instances (K-08)."""
+    """Immutable persistence + atomic launch-claim port for AdmissionRecords (K-08)."""
 
     async def create(self, record: AdmissionRecord) -> AdmissionRecord: ...
 
@@ -28,6 +34,37 @@ class AdmissionStore(Protocol):
 
     async def list_by_root(self, root_execution_id: str) -> tuple[AdmissionRecord, ...]: ...
 
+    async def list_by_principal(
+        self,
+        *,
+        tenant_id: str,
+        principal_id: str,
+        principal_ids: Collection[str] | None = None,
+        program_id: UUID | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[AdmissionRecord, ...]: ...
+
+    async def claim_launch(self, execution_id: str, *, started_at_epoch_ms: int) -> bool: ...
+
+    async def release_launch_claim(self, execution_id: str) -> None: ...
+
+    async def finish_launch(
+        self,
+        execution_id: str,
+        *,
+        status: ExecutionRunStatus,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        finished_at_epoch_ms: int,
+    ) -> None: ...
+
+    async def get_launch_state(self, execution_id: str) -> ExecutionLifecycleRecord | None: ...
+
+    async def list_launch_states(
+        self, execution_ids: Sequence[str]
+    ) -> dict[str, ExecutionLifecycleRecord]: ...
+
 
 class ProgramExecutionAuthorizer(Protocol):
     """Optional authorization port permitting a non-owner caller to run a shared Program@rev."""
@@ -41,6 +78,26 @@ class ProgramExecutionAuthorizer(Protocol):
         program_owner_id: str,
         program_revision: int | None = None,
     ) -> bool: ...
+
+
+@runtime_checkable
+class ExecutionObserverAuthorizer(Protocol):
+    """Optional read-only observation port for subscription owners watching svc:* runs."""
+
+    async def can_observe(
+        self,
+        *,
+        tenant_id: str,
+        observer_id: str,
+        record: AdmissionRecord,
+    ) -> bool: ...
+
+    async def observable_service_principals(
+        self,
+        *,
+        tenant_id: str,
+        observer_id: str,
+    ) -> tuple[str, ...]: ...
 
 
 class AdmissionPolicyHook(Protocol):

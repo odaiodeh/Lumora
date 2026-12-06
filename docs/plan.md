@@ -6,18 +6,18 @@ is superseded; zero work targets legacy Program v13.
 
 ## Cutover Discipline
 
-1. **Clean-slate v4 on `main`:** Legacy v3 Python layers were purged (`v3-reference`
-   git tag preserved); `M7 -> M8` builds cleanly on v4.
+1. **Clean-slate v4 on `main`:** Legacy v3 Python and UI layers are purged (`v3-reference`
+   git tag preserved); `M8` closes release acceptance cleanly on v4.
 2. **Zero-ratchet invariant:** `platform/tests/architecture/test_v4_invariants.py`
    enforces `v4_ratchet_baseline.json == {}` (`0`) and `LEGACY_DSM_ALLOWLIST == 0`.
 3. **Behavioral parity:** Cover C5/C6/C7, file/Git completion, exact-subject Human
-   Review, and ADLC journeys with fresh v4 tests as `M7 -> M8` land.
+   Review, and ADLC journeys with fresh v4 tests as `M8` lands.
 
 ```text
-  [DONE] M0..M6 (DP1..DP9 + RE-09/RE-10) ──▶ [NEXT] M7 (1:1 Product UI) ──▶ M8 (Remote+Release)
+  [DONE] M0..M7 (DP1..DP9 + RE-09/RE-10 + 1:1 Studio UI) ──▶ [NEXT] M8 (Remote + Release)
 ```
 
-## Completed Milestones (`M0 -> M6`)
+## Completed Milestones (`M0 -> M7`)
 
 - **`M0` — Freeze & Hygiene:** Frozen `ADR-0001..0003`, renamed `services/connections`
   -> `infrastructure/clients`, seeded `test_v4_invariants.py` ratchet & RE-09/RE-10 specs.
@@ -45,38 +45,28 @@ is superseded; zero work targets legacy Program v13.
   `/api/{connections,admissions,budgets}`, and M5 Delete Gate
   ([evidence](evidence/2026-12-06-m5-admission-connections-budgets.md)).
 - **`M6` — Ingress, Policy & Zero-Vault (`DP8 -> DP9` + `RE-09`, ZERO-VAULT DELETE GATE):**
-  `lumora/admissions/subscriptions/` (cron/webhook/stream `Subscription`, owner-scoped `svc:*`
-  + revision-pinned delegation, HMAC `event_id` binding, `SubscriptionTriggerRunner`,
-  `/api/subscriptions`), `lumora/policy/` (`AdmissionPolicy`, `PolicyPresets`, Ed25519 Tier-2
-  zero-import loader), `lumora/executions/gateway/` (deadline-clamped occurrence-scoped
-  `AttemptToken`, durable `MongoAttemptStateStore` with gap-free `ControlEnvelope` downlink &
-  cross-instance sealed taints, fail-closed `EgressAuthProxy`, `ZeroVaultExecutionDispatcher` +
-  `ZeroVaultProcessExecutor` over RE-09 framed stdin, `ArtifactWorkflowCredentialAdapter`),
-  Zero-Vault `bootstrap/receiver.py` (pre-exec auth, monotonic deadline, Tier-2 sandbox),
-  and Zero-Vault Delete Gate. Verified with real Mongo/Redis/ASGI/RE-09/Temporal tests and
-  2-pass Astra 6.2 High review & remediation
+  `lumora/admissions/subscriptions/`, `lumora/policy/` (`AdmissionPolicy`, Ed25519 Tier-2
+  zero-import loader), `lumora/executions/gateway/` (`AttemptToken`, durable
+  `MongoAttemptStateStore`, gap-free `ControlEnvelope` downlink, `EgressAuthProxy`,
+  `ZeroVaultExecutionDispatcher` + `ZeroVaultProcessExecutor` over RE-09 framed stdin),
+  Zero-Vault `bootstrap/receiver.py`, and Zero-Vault Delete Gate
   ([evidence](evidence/2026-12-06-m6-ingress-policy-zero-vault.md)).
+- **`M7` — 1:1 Product UI Cutover (Developer Cockpit Studio, UI DELETE GATE):**
+  Clean-slate 6-layer lower-triangular DSM UI in `ui/client/src/` (`@xyflow/react`,
+  Zod v4, configurable-baseUrl `ControlPlaneClient`, `ResumableExecutionStream`), thin
+  `/api/admissions` list/execute/approvals backend seams, unified `Design | JSON Draft |
+  Live Run` spatial graph, clickable `MatchRoute`/`RuleRoute` bounded-loop edges, inline
+  `+ Add Step` schema picker, live `ShapeRule` inspector, drift/republish, 4-tab Library
+  (`Programs | Operations | Resources | My Connections`), Action Inbox (mediated approvals
+  + exact-subject Human Reviews + alerts), Triggers, `Cmd+K`, automated UI DSM guards,
+  100% legacy v3 UI purge, and 7-journey live headless Chrome E2E verification
+  ([evidence](evidence/2026-12-06-m7-product-ui-cutover.md)).
 
-## Active Step: `M7` — 1:1 Product UI Cutover (Developer Cockpit Studio)
+## Active Step: `M8` — Remote Matrix & Release Acceptance (`C9 + C10`)
 
-- **Build:** Single-surface Developer Cockpit Studio (thin icon activity rail,
-  edge-to-edge dot-grid React Flow canvas with in-place `Design | JSON Draft |
-  Live Run` mode switch, clickable `MatchRoute` branch & `RuleRoute` bounded-loop
-  edges, inline `+ Add Step` schema callable/resource picker, hairline contextual
-  right inspector, floating canvas/budget HUD, `Cmd+K`, unified `Action Inbox`,
-  4-tab `Library` `Programs | Operations | Resources | My Connections`, `Triggers`,
-  typed configurable-baseUrl `ControlPlaneClient`), thin `/api/admissions`
-  list/execute/approvals endpoints, inline `.probe()`, OAuth 3LO Connect,
-  drift/republish, resumable `step.uid#visit` overlays & budget meters (**C8 UI**).
-- **Delete Gate:** Delete `ConditionalRouteEditor.tsx`, `ElementContracts.tsx`,
-  `ResourceCategory` pickers, legacy `AgentRepository`/`AgenticTemplates`/`ScheduledWorkflows`.
-- **Verify:** `tsc`, `vite build`, API contract checks, full browser E2E journey.
-
-## Remaining Milestone (`M8`)
-
-- **`M8` — Remote Matrix & Release Acceptance (**C9 + C10**):**
-  - *Build & Verify:* Rebuild matched Control Plane, Temporal worker, and
-    Zero-Vault K8s/OpenShell images + Helm wiring; pass Local/Temporal x
-    Thread/Process/K8s/OpenShell matrix + adverse cleanup + ADLC E2E; assert
-    ratchet is **empty (`0`)**; audit every `ADR-0001..0003` clause in
-    `docs/evidence/`. Prune remaining legacy doc sections & skills.
+- **Build & Verify:** Rebuild matched Control Plane, Temporal worker, UI, and
+  Zero-Vault K8s/OpenShell images + Helm wiring; pass Local/Temporal x
+  Thread/Process/K8s/OpenShell matrix + adverse cleanup + ADLC E2E; assert
+  ratchet is **empty (`0`)**; run full-repo dead-code audit across `platform/` and `ui/`;
+  audit every `ADR-0001..0003` clause in `docs/evidence/`. Prune remaining legacy doc
+  sections & `.cursor/skills/`.

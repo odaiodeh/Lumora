@@ -39,6 +39,47 @@ class StoredApprovalRecord(SdkModel):
     decision: ApprovalDecision | None = None
 
 
+class ExecutionApprovalRecord(SdkModel):
+    """Execution-scoped projection of a mediated approval for UI Action Inbox & live inspector."""
+
+    execution_id: str = Field(min_length=1)
+    token_id: str = Field(min_length=1)
+    call_key: str = Field(min_length=1)
+    attempt: int = Field(strict=True, ge=1)
+    operation_key: str | None = None
+    approval_id: str = Field(min_length=1, max_length=128)
+    status: Literal["pending", "decided", "expired"]
+    request: ApprovalRequest
+    decision: ApprovalDecision | None = None
+
+    @classmethod
+    def from_session(
+        cls,
+        session: StoredAttemptSession,
+        record: StoredApprovalRecord,
+        *,
+        is_active: bool | None = None,
+    ) -> ExecutionApprovalRecord:
+        active = (session.status == "active") if is_active is None else is_active
+        if record.decision is not None:
+            status: Literal["pending", "decided", "expired"] = "decided"
+        elif active:
+            status = "pending"
+        else:
+            status = "expired"
+        return cls(
+            execution_id=session.claims.execution_id,
+            token_id=session.claims.token_id,
+            call_key=session.claims.call_key,
+            attempt=session.claims.attempt,
+            operation_key=session.operation_key,
+            approval_id=record.approval_id,
+            status=status,
+            request=record.request.model_copy(deep=True),
+            decision=record.decision.model_copy(deep=True) if record.decision is not None else None,
+        )
+
+
 class AttemptStateStore(Protocol):
     """Shared durable store for active-attempt fencing, control frames, events, and approvals."""
 
@@ -54,9 +95,9 @@ class AttemptStateStore(Protocol):
 
     async def has_active_session_for_root(self, root_execution_id: str) -> bool: ...
 
-    async def get_active_token_for_execution(
+    async def list_active_tokens_for_execution(
         self, execution_id: str, *, approval_id: str
-    ) -> str | None: ...
+    ) -> tuple[str, ...]: ...
 
     async def list_active_sessions_for_scope(
         self, root_execution_id: str, scope_id: str
@@ -92,12 +133,21 @@ class AttemptStateStore(Protocol):
 
     async def list_events(self, token_id: str) -> tuple[RecordedEvent, ...]: ...
 
+    async def list_events_for_execution(
+        self, execution_id: str
+    ) -> tuple[tuple[str, RecordedEvent, int], ...]: ...
+
     async def upsert_approval(
         self, token_id: str, approval: StoredApprovalRecord
     ) -> StoredApprovalRecord: ...
 
     async def resolve_approval(
-        self, token_id: str, approval_id: str, decision: ApprovalDecision
+        self,
+        token_id: str,
+        approval_id: str,
+        decision: ApprovalDecision,
+        *,
+        require_active: bool = False,
     ) -> tuple[StoredApprovalRecord, bool]: ...
 
     async def get_approval(
@@ -105,6 +155,10 @@ class AttemptStateStore(Protocol):
     ) -> StoredApprovalRecord | None: ...
 
     async def list_approvals(self, token_id: str) -> tuple[StoredApprovalRecord, ...]: ...
+
+    async def list_approvals_for_execution(
+        self, execution_id: str, *, pending_only: bool = False
+    ) -> tuple[ExecutionApprovalRecord, ...]: ...
 
     async def next_topup_seq(self, token_id: str) -> int: ...
 

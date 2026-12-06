@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from lumora.admissions import AdmitExecution
+from lumora.admissions import AdmitExecution, AdmittedExecutionRunner
 from lumora.admissions.subscriptions import SubscriptionService, SubscriptionTriggerRunner
 from lumora.api.administration import router as administration_router
 from lumora.api.admissions import budgets_router
@@ -17,7 +17,13 @@ from lumora.api.attempt_gateway import router as attempt_gateway_router
 from lumora.api.callables import router as callables_router
 from lumora.api.check_runs import router as check_runs_router
 from lumora.api.connections import router as connections_router
-from lumora.api.dependencies import Authenticator, HttpServices, OccurrenceLookup, ServicesFactory
+from lumora.api.dependencies import (
+    Authenticator,
+    EventLookup,
+    HttpServices,
+    OccurrenceLookup,
+    ServicesFactory,
+)
 from lumora.api.programs import occurrences_router
 from lumora.api.programs import router as programs_router
 from lumora.api.reporting import router as reporting_router
@@ -85,12 +91,14 @@ def create_app(
     programs: ProgramStore | None = None,
     program_publisher: ProgramPublishService | None = None,
     occurrence_lookup: OccurrenceLookup | None = None,
+    event_lookup: EventLookup | None = None,
     oauth_apps: OAuthAppRegistry | None = None,
     connections: ConnectionService | None = None,
     credential_broker: CredentialBroker | None = None,
     budget_ledger: BudgetLedger | None = None,
     budget_operator_access: AdministratorAccess | None = None,
     admissions: AdmitExecution | None = None,
+    execution_runner: AdmittedExecutionRunner | None = None,
     subscriptions: SubscriptionService | None = None,
     subscription_runner: SubscriptionTriggerRunner | None = None,
     policy: AdmissionPolicy | None = None,
@@ -121,12 +129,14 @@ def create_app(
             programs,
             program_publisher,
             occurrence_lookup,
+            event_lookup,
             oauth_apps,
             connections,
             credential_broker,
             budget_ledger,
             budget_operator_access,
             admissions,
+            execution_runner,
             subscriptions,
             subscription_runner,
             policy,
@@ -173,12 +183,14 @@ def create_app(
             programs=programs,
             program_publisher=program_publisher,
             occurrence_lookup=occurrence_lookup,
+            event_lookup=event_lookup,
             oauth_apps=oauth_apps,
             connections=connections,
             credential_broker=credential_broker,
             budget_ledger=budget_ledger,
             budget_operator_access=budget_operator_access,
             admissions=admissions,
+            execution_runner=execution_runner,
             subscriptions=subscriptions,
             subscription_runner=subscription_runner,
             policy=policy,

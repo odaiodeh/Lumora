@@ -21,6 +21,7 @@ from lumora.executions.gateway.errors import (
     GatewayPolicyDeniedError,
     GatewayValidationError,
 )
+from lumora.executions.gateway.local_approval import GatewayLocalApprovalHandler
 from lumora.executions.gateway.memory_store import InMemoryAttemptStateStore
 from lumora.executions.gateway.models import (
     ApprovalSubmissionResponse,
@@ -45,6 +46,7 @@ from lumora.executions.gateway.models import (
 )
 from lumora.executions.gateway.ports import (
     AttemptStateStore,
+    ExecutionApprovalRecord,
     StoredApprovalRecord,
     StoredAttemptSession,
     WorkflowCredentialIssuerPort,
@@ -85,11 +87,13 @@ __all__ = [
     "EgressProxyResponse",
     "EmitEventsRequest",
     "EmitEventsResponse",
+    "ExecutionApprovalRecord",
     "FORBIDDEN_ZERO_VAULT_ENV_VARS",
     "GatewayAccessDeniedError",
     "GatewayConflictError",
     "GatewayError",
     "GatewayEventItem",
+    "GatewayLocalApprovalHandler",
     "GatewayPolicyDeniedError",
     "GatewayResourceView",
     "GatewayValidationError",

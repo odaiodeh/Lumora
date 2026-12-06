@@ -41,8 +41,14 @@ class RecordedEvent(SdkModel):
 class LocalEventSink:
     """Inward EventSink port recording DELTA | LATEST | DURABLE events safely."""
 
-    def __init__(self, redactor: TaintRedactor) -> None:
+    def __init__(
+        self,
+        redactor: TaintRedactor,
+        *,
+        on_event: Callable[[RecordedEvent], None] | None = None,
+    ) -> None:
         self._redactor = redactor
+        self._on_event = on_event
         self._events: list[RecordedEvent] = []
         self._latest_by_type: dict[str, RecordedEvent] = {}
 
@@ -73,6 +79,8 @@ class LocalEventSink:
         self._events.append(rec)
         if delivery is StreamDelivery.LATEST:
             self._latest_by_type[clean_type] = rec
+        if self._on_event is not None:
+            self._on_event(rec)
 
     @property
     def recorded(self) -> tuple[RecordedEvent, ...]:
@@ -84,20 +92,44 @@ class LocalEventSink:
 
 
 class LocalApprovalPort:
-    """Inward ApprovalPort for Mediation.FULL in-flight approvals (fail-closed default)."""
+    """Inward ApprovalPort for Mediation.FULL in-flight approvals (fail-closed + taint-scrubbed)."""
 
-    def __init__(self, handler: ApprovalHandler | None = None) -> None:
+    def __init__(
+        self,
+        handler: ApprovalHandler | None = None,
+        *,
+        redactor: TaintRedactor | None = None,
+    ) -> None:
         self._handler = handler
+        self._redactor = redactor
         self._requests: list[ApprovalRequest] = []
 
+    def _scrub_request(self, req: ApprovalRequest) -> ApprovalRequest:
+        if self._redactor is None:
+            return req
+        clean_args = self._redactor.redact_json(req.arguments)
+        return req.model_copy(
+            update={
+                "action": self._redactor.redact_text(req.action),
+                "summary": self._redactor.redact_text(req.summary),
+                "arguments": clean_args if isinstance(clean_args, dict) else {},
+                "idempotency_key": (
+                    self._redactor.redact_text(req.idempotency_key)
+                    if req.idempotency_key is not None
+                    else None
+                ),
+            }
+        )
+
     async def request(self, req: ApprovalRequest) -> ApprovalDecision:
-        self._requests.append(req)
+        scrubbed = self._scrub_request(req)
+        self._requests.append(scrubbed)
         if self._handler is None:
             return ApprovalDecision(
                 approved=False,
                 reason="No approval handler configured (fail-closed)",
             )
-        return await self._handler(req)
+        return await self._handler(scrubbed)
 
     @property
     def requests(self) -> tuple[ApprovalRequest, ...]:
@@ -235,11 +267,12 @@ class LocalOperationContext:
         bearer_resolver: BearerTokenResolver | None = None,
         budget_limit_microusd: int | None = None,
         budget_port: BudgetPort | None = None,
+        on_event: Callable[[RecordedEvent], None] | None = None,
     ) -> None:
         self._call = call
         self._redactor = redactor or TaintRedactor()
-        self._events = LocalEventSink(self._redactor)
-        self._approvals = LocalApprovalPort(approval_handler)
+        self._events = LocalEventSink(self._redactor, on_event=on_event)
+        self._approvals = LocalApprovalPort(approval_handler, redactor=self._redactor)
         self._secrets = LocalSecretPort(
             self._redactor,
             secret_resolver=secret_resolver,

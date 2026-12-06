@@ -1,15 +1,15 @@
 # Lumora: Current Status
 
-Snapshot: 2026-12-06. **M0 (Freeze)** through **M6 (Ingress, Policy & Zero-Vault —
-`DP8 -> DP9` + Run Engine `RE-09`)** are complete; [plan](plan.md) and
-[frozen ADRs](architecture/adr/README.md) govern `M7 -> M8`.
+Snapshot: 2026-12-06. **M0 (Freeze)** through **M7 (1:1 Product UI Cutover —
+Developer Cockpit Studio)** are complete; [plan](plan.md) and
+[frozen ADRs](architecture/adr/README.md) govern `M8`.
 
 ## Active Migration State
 
 ```text
   [M0..M6: DONE] Freeze -> SDK/Cat -> Res -> Ops -> Programs -> Auth/Budgets -> Zero-Vault
                                                                                     │
-  M8 (Remote/Release) ◀───────────────────────────────── [M7: NEXT] 1:1 Product UI ─┘
+  [M8: NEXT] Remote/Release ◀────────────────── [M7: DONE] Developer Cockpit UI ────┘
 ```
 
 - **Constitutional ADRs Frozen:** [ADR-0001](architecture/adr/0001-v4-program-model-and-runtime.md)
@@ -29,16 +29,19 @@ Snapshot: 2026-12-06. **M0 (Freeze)** through **M6 (Ingress, Policy & Zero-Vault
   Reserve/Top-Up/Settle, `OUTCOME_UNKNOWN` holds, workflow-time deadlines) behind unified
   `lumora/admissions/` (`AdmitExecution`, `AdmissionRecord`, `AdmittedExecutionRunner`)
   ([M5 evidence](evidence/2026-12-06-m5-admission-connections-budgets.md)).
-- **M6 Landed (`DP8 -> DP9` + `RE-09`, ZERO-VAULT DELETE GATE):** `lumora/admissions/subscriptions/`
-  (cron/webhook/stream `Subscription`, `svc:*` owner-scoped + revision-pinned delegation, HMAC
-  `event_id` binding, `SubscriptionTriggerRunner`, `/api/subscriptions`), `lumora/policy/`
-  (fail-closed `AdmissionPolicy`, `PolicyPresets`, Ed25519 Tier-2 zero-import manifest loader),
-  `lumora/executions/gateway/` (deadline-clamped occurrence-scoped `AttemptToken`, durable
-  `MongoAttemptStateStore` with gap-free `ControlEnvelope` downlink & cross-instance sealed taints,
-  fail-closed `EgressAuthProxy`, `ZeroVaultExecutionDispatcher` + `ZeroVaultProcessExecutor` over
-  RE-09 framed stdin, `ArtifactWorkflowCredentialAdapter`), Zero-Vault `bootstrap/receiver.py`
-  (pre-exec auth, monotonic deadline, Tier-2 sandbox path), and Zero-Vault Delete Gate
+- **M6 Landed (`DP8 -> DP9` + `RE-09`, ZERO-VAULT DELETE GATE):** `lumora/admissions/subscriptions/`,
+  `lumora/policy/` (`AdmissionPolicy`, Ed25519 Tier-2 zero-import loader),
+  `lumora/executions/gateway/` (`AttemptToken`, durable `MongoAttemptStateStore`, gap-free
+  `ControlEnvelope` downlink, `EgressAuthProxy`, `ZeroVaultExecutionDispatcher` over RE-09),
+  Zero-Vault `bootstrap/receiver.py`, and Zero-Vault Delete Gate
   ([M6 evidence](evidence/2026-12-06-m6-ingress-policy-zero-vault.md)).
+- **M7 Landed (1:1 Product UI Cutover — Developer Cockpit Studio):** Clean-slate 6-layer
+  DSM UI in `ui/client/src/` (`@xyflow/react` + Zod v4 + typed configurable-baseUrl
+  `ControlPlaneClient`), thin `/api/admissions` list/execute/approvals seams, unified
+  `Design | JSON Draft | Live Run` canvas, clickable `MatchRoute`/`RuleRoute` bounded-loop
+  edges, 4-tab Library (`Programs | Operations | Resources | My Connections`), Action Inbox,
+  Triggers, `Cmd+K`, and live headless Chrome E2E verification
+  ([M7 evidence](evidence/2026-12-06-m7-product-ui-cutover.md)).
 
 ## Current `main` Baseline vs. v4 Target
 
@@ -50,8 +53,8 @@ Snapshot: 2026-12-06. **M0 (Freeze)** through **M6 (Ingress, Policy & Zero-Vault
 | Programs | **v4 Landed:** `ProgramRuntime`, `lumora.graph@1`, lockfiles | `ProgramRuntime` + `lumora.graph@1` + `RevisionManifest` | `M4` DONE |
 | Auth & Budgets | **v4 Landed:** `AdmitExecution`, `My Connections`, `BudgetLedger` | `AdmitExecution`, `My Connections`, micro-USD `BudgetLedger` | `M5` DONE |
 | Isolation | **v4 Landed:** Subscriptions, Policy, `AttemptGateway` + **RE-09** | Zero-Vault Receiver + **RE-09** + `AttemptGateway` | `M6` DONE |
-| UI | Legacy editor; backend `/api/{resources,callables,programs,connections,admissions,budgets,subscriptions}` ready | 4-tab Library, schema pickers, overlays, budget meters | `M7` NEXT |
-| Remote/Release | Local/Temporal/Process RE-09 verified; K8s/OpenShell images pending | Matched Zero-Vault K8s/OpenShell matrix, ratchet `== 0` | `M8` |
+| UI | **v4 Landed:** 6-layer DSM Developer Cockpit Studio + C8 Live Run | 4-tab Library, schema pickers, overlays, budget meters | `M7` DONE |
+| Remote/Release | Local/Temporal/Process RE-09 verified; K8s/OpenShell images pending | Matched Zero-Vault K8s/OpenShell matrix, ratchet `== 0` | `M8` NEXT |
 
 ## External Dependencies & Formats
 
@@ -59,7 +62,7 @@ Snapshot: 2026-12-06. **M0 (Freeze)** through **M6 (Ingress, Policy & Zero-Vault
   (**RE-10** verified in `M3`–`M5`; **RE-09** `attempt_envelope` verified in `M6` — see
   [integrations/README.md](../integrations/README.md)).
 - **Ratchet & DSM:** `v4_ratchet_baseline.json == {}` (`0`), `LEGACY_DSM_ALLOWLIST == 0`.
-  Zero legacy v3 formats or receiver vault credentials remain in Control Plane or receiver.
+  Zero legacy v3 formats or UI modules remain in Control Plane, receiver, or `ui/`.
 
 ## Maintenance
 

@@ -1,17 +1,25 @@
-"""In-memory AdmissionStore for pure unit tests (zero infra SDKs)."""
+"""In-memory AdmissionStore with atomic durable-semantics launch claims (zero infra SDKs)."""
 
 import asyncio
+from collections.abc import Collection, Sequence
+from uuid import UUID
 
 from lumora.admissions.errors import AdmissionConflictError
-from lumora.admissions.models import AdmissionRecord, verify_admission_record_integrity
+from lumora.admissions.models import (
+    AdmissionRecord,
+    ExecutionLifecycleRecord,
+    ExecutionRunStatus,
+    verify_admission_record_integrity,
+)
 
 
 class InMemoryAdmissionStore:
-    """In-memory immutable AdmissionStore enforcing unique execution_id & idempotency keys."""
+    """In-memory immutable AdmissionStore enforcing unique execution_id, idempotency & launches."""
 
     def __init__(self) -> None:
         self._by_exec: dict[str, AdmissionRecord] = {}
         self._by_idem: dict[tuple[str, str, str], str] = {}
+        self._launches: dict[str, ExecutionLifecycleRecord] = {}
         self._lock = asyncio.Lock()
 
     async def create(self, record: AdmissionRecord) -> AdmissionRecord:
@@ -69,3 +77,83 @@ class InMemoryAdmissionStore:
             ]
             items.sort(key=lambda r: (r.admitted_at_epoch_ms, r.execution_id))
             return tuple(items)
+
+    async def list_by_principal(
+        self,
+        *,
+        tenant_id: str,
+        principal_id: str,
+        principal_ids: Collection[str] | None = None,
+        program_id: UUID | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[AdmissionRecord, ...]:
+        if isinstance(limit, bool) or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        if isinstance(offset, bool) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        allowed = set(principal_ids) if principal_ids is not None else {principal_id}
+        allowed.add(principal_id)
+        async with self._lock:
+            items = [
+                verify_admission_record_integrity(rec).model_copy(deep=True)
+                for rec in self._by_exec.values()
+                if rec.tenant_id == tenant_id
+                and rec.principal_id in allowed
+                and (program_id is None or rec.program_id == program_id)
+            ]
+            items.sort(key=lambda r: (-r.admitted_at_epoch_ms, r.execution_id))
+            return tuple(items[offset : offset + limit])
+
+    async def claim_launch(self, execution_id: str, *, started_at_epoch_ms: int) -> bool:
+        async with self._lock:
+            if execution_id in self._launches:
+                return False
+            self._launches[execution_id] = ExecutionLifecycleRecord(
+                execution_id=execution_id,
+                status=ExecutionRunStatus.RUNNING,
+                started_at_epoch_ms=started_at_epoch_ms,
+            )
+            return True
+
+    async def release_launch_claim(self, execution_id: str) -> None:
+        async with self._lock:
+            state = self._launches.get(execution_id)
+            if state is not None and state.status is ExecutionRunStatus.RUNNING:
+                self._launches.pop(execution_id, None)
+
+    async def finish_launch(
+        self,
+        execution_id: str,
+        *,
+        status: ExecutionRunStatus,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        finished_at_epoch_ms: int,
+    ) -> None:
+        async with self._lock:
+            existing = self._launches.get(execution_id)
+            started = existing.started_at_epoch_ms if existing is not None else finished_at_epoch_ms
+            self._launches[execution_id] = ExecutionLifecycleRecord(
+                execution_id=execution_id,
+                status=status,
+                error_code=error_code,
+                error_message=error_message,
+                started_at_epoch_ms=started,
+                finished_at_epoch_ms=finished_at_epoch_ms,
+            )
+
+    async def get_launch_state(self, execution_id: str) -> ExecutionLifecycleRecord | None:
+        async with self._lock:
+            state = self._launches.get(execution_id)
+            return state.model_copy(deep=True) if state is not None else None
+
+    async def list_launch_states(
+        self, execution_ids: Sequence[str]
+    ) -> dict[str, ExecutionLifecycleRecord]:
+        async with self._lock:
+            return {
+                eid: self._launches[eid].model_copy(deep=True)
+                for eid in execution_ids
+                if eid in self._launches
+            }

@@ -12,6 +12,7 @@ from pydantic import BaseModel, JsonValue, ValidationError
 from lumora.catalog import Catalog
 from lumora.operations import ExecutionPlacement, OperationInvoker
 from lumora.operations.context import ApprovalHandler
+from lumora.operations.errors import OperationError
 from lumora.programs.blobs import BlobStore, InMemoryBlobStore
 from lumora.programs.call_support import (
     LocalChildHandle,
@@ -184,10 +185,16 @@ class LocalProgramRuntime:
             )
             raise
         except Exception as exc:
-            err = format_validation_error(exc) if isinstance(exc, ValidationError) else str(exc)
+            err = (
+                format_validation_error(exc)
+                if isinstance(exc, ValidationError)
+                else str(exc)
+                if isinstance(exc, (OperationError, ProgramExecutionError, ProgramValidationError))
+                else "Step execution failed due to an internal error"
+            )
             self._finish_occurrence(
-                occ_key, call_key, StepOccurrenceStatus.FAILED,
-                child_id=child_execution_id, error=err,
+                occ_key, call_key, StepOccurrenceStatus.FAILED, child_id=child_execution_id,
+                error=err,
             )
             raise
         self._finish_occurrence(
@@ -228,11 +235,8 @@ class LocalProgramRuntime:
             else self._budget_hook
         )
         self._occurrences.record_start(
-            occurrence_key=occ_key,
-            call_key=call_key,
-            target_kind="operation",
-            target_key=binding.operation_key,
-            started_epoch_ms=self.now_epoch_ms(),
+            occurrence_key=occ_key, call_key=call_key, target_kind="operation",
+            target_key=binding.operation_key, started_epoch_ms=self.now_epoch_ms(),
         )
         op_coro = run_local_operation_loop(
             catalog=self._catalog, invoker=self._invoker, binding=binding, input_dict=adapted_in,
@@ -241,6 +245,10 @@ class LocalProgramRuntime:
             host_ports=self._host_ports, approval_handler=self._approval_handler,
             sleep_fn=self.sleep, events_sink=self._events, timeout_seconds=timeout_seconds,
             budget_hook=call_budget_hook,
+            on_event=lambda ev: self._occurrences.record_event(
+                event_type=ev.event_type, delivery=ev.delivery, payload=ev.payload,
+                emitted_epoch_ms=self.now_epoch_ms(), occurrence_key=occ_key, call_key=call_key,
+            ),
         )
         if call_budget_hook is not None:
             async with call_budget_hook.track_task():
@@ -349,11 +357,8 @@ class LocalProgramRuntime:
             child_budget_hook=child_budget_hook,
         )
         self._occurrences.record_start(
-            occurrence_key=occ_key,
-            call_key=call_key,
-            target_kind="program",
-            target_key=target_label,
-            started_epoch_ms=self.now_epoch_ms(),
+            occurrence_key=occ_key, call_key=call_key, target_kind="program",
+            target_key=target_label, started_epoch_ms=self.now_epoch_ms(),
             child_execution_id=child_exec_id,
         )
 
@@ -405,12 +410,8 @@ class LocalProgramRuntime:
                 raise ProgramExecutionError("Child program timed out") from None
         occ_key, call_key = self._next_keys(options)
         return await self._invoke_operation(
-            binding,
-            to_json_dict(input_data),
-            slot_contract=slot_contract,
-            occ_key=occ_key,
-            call_key=call_key,
-            timeout_seconds=timeout,
+            binding, to_json_dict(input_data), slot_contract=slot_contract, occ_key=occ_key,
+            call_key=call_key, timeout_seconds=timeout,
             budget_cap_microusd=options.budget_cap_microusd if options else None,
         )
 
@@ -421,13 +422,14 @@ class LocalProgramRuntime:
         delivery: StreamDelivery = StreamDelivery.DURABLE,
         event_type: str | None = None,
     ) -> None:
+        resolved = event_type or (type(event).__name__ if isinstance(event, BaseModel) else "event")
+        payload = to_json_dict(event)
         self._events.append(
-            {
-                "event_type": event_type
-                or (type(event).__name__ if isinstance(event, BaseModel) else "event"),
-                "delivery": delivery.value,
-                "payload": to_json_dict(event),
-            }
+            {"event_type": resolved, "delivery": delivery.value, "payload": payload}
+        )
+        self._occurrences.record_event(
+            event_type=resolved, delivery=delivery, payload=payload,
+            emitted_epoch_ms=self.now_epoch_ms(),
         )
 
     async def sleep(self, seconds: float) -> None:

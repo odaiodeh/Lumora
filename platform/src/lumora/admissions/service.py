@@ -1,7 +1,8 @@
 """Unified AdmitExecution service pinning grants, policy digest, placement, and budgets (K-08)."""
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from uuid import UUID
 
 from lumora.admissions.budget_planning import (
     materialize_budgets,
@@ -17,39 +18,29 @@ from lumora.admissions.errors import (
 from lumora.admissions.models import (
     AdmissionRecord,
     AdmitExecutionRequest,
+    ExecutionLifecycleRecord,
+    ExecutionRunStatus,
     build_admission_record,
     build_policy_digest,
     derive_admission_id,
     derive_execution_id,
-    extract_connection_requirement,
 )
 from lumora.admissions.ports import (
     AdmissionPolicyHook,
     AdmissionStore,
+    ExecutionObserverAuthorizer,
     ProgramExecutionAuthorizer,
 )
-from lumora.admissions.validation import load_and_verify_revision_closure
+from lumora.admissions.validation import load_and_verify_revision_closure, resolve_and_pin_grants
 from lumora.budgets.ports import BudgetLedger
-from lumora.catalog import Catalog, UnknownDescriptorError
+from lumora.catalog import Catalog
 from lumora.connections.broker import CredentialBroker, ScopedConnectionTokenPort
 from lumora.connections.errors import RemoteConnectionPolicyDeniedError
-from lumora.connections.models import PinnedConnectionGrant
 from lumora.connections.service import ConnectionService
 from lumora.executions.budgets import WorkBudgetRepository
 from lumora.operations.taint import TaintRedactor
-from lumora.programs.revisions.manifest import PinnedResourceRef
 from lumora.programs.store import ProgramStore
 from lumora.resources.store import ResourceStore
-from lumora.sdk import (
-    ConnectionTokenPort,
-    HttpAuth,
-    PrincipalMode,
-    get_host_port_metadata,
-    get_port_metadata,
-)
-
-_HTTP_AUTH_PORT_KEY = get_port_metadata(HttpAuth).key
-_CONNECTION_TOKEN_HOST_PORT_KEY = get_host_port_metadata(ConnectionTokenPort).key
 
 
 def _default_clock_ms() -> int:
@@ -71,6 +62,7 @@ class AdmitExecution:
         budget_ledger: BudgetLedger | None = None,
         work_budgets: WorkBudgetRepository | None = None,
         authorizer: ProgramExecutionAuthorizer | None = None,
+        observer_authorizer: ExecutionObserverAuthorizer | None = None,
         policy_hook: AdmissionPolicyHook | None = None,
         allow_remote_connections: bool = False,
         clock_ms: Callable[[], int] | None = None,
@@ -84,6 +76,11 @@ class AdmitExecution:
         self._budgets = budget_ledger
         self._work_budgets = work_budgets
         self._authorizer = authorizer
+        self._observer_authorizer = (
+            observer_authorizer
+            if observer_authorizer is not None
+            else (authorizer if isinstance(authorizer, ExecutionObserverAuthorizer) else None)
+        )
         self._policy_hook = policy_hook
         self._allow_remote_connections = allow_remote_connections
         self._clock_ms = clock_ms or _default_clock_ms
@@ -117,16 +114,17 @@ class AdmitExecution:
         policy_snapshot_digest: str | None = None
         if self._policy_hook is not None:
             self._policy_hook.check_admission(
-                request=request,
-                manifest=closure.manifest,
-                operations=closure.all_operations,
-                resources=closure.all_resources,
+                request=request, manifest=closure.manifest,
+                operations=closure.all_operations, resources=closure.all_resources,
             )
             policy_snapshot_digest = self._policy_hook.policy_snapshot_digest()
-        grants = await self._resolve_and_pin_grants(request, closure.all_resources, program_owner)
+        grants = await resolve_and_pin_grants(
+            request=request, resources=closure.all_resources, program_owner=program_owner,
+            catalog=self._catalog, resource_store=self._resources, connections=self._connections,
+            allow_remote_connections=self._allow_remote_connections,
+        )
 
         execution_id = derive_execution_id(request)
-        admission_id = derive_admission_id(execution_id)
         root_execution_id = parent.root_execution_id if parent is not None else execution_id
         now_ms = (
             request.workflow_now_epoch_ms
@@ -142,7 +140,6 @@ class AdmitExecution:
             parent_chain=parent_chain,
             workflow_now_ms=now_ms,
         )
-        effective_work_limits = resolve_work_limits(request.work_limits, parent)
         policy_digest = build_policy_digest(
             request,
             manifest=closure.manifest,
@@ -153,7 +150,7 @@ class AdmitExecution:
         )
         record = build_admission_record(
             request=request,
-            admission_id=admission_id,
+            admission_id=derive_admission_id(execution_id),
             root_execution_id=root_execution_id,
             execution_id=execution_id,
             program_owner_id=closure.record.owner_id,
@@ -161,7 +158,7 @@ class AdmitExecution:
             policy_digest=policy_digest,
             grants=grants,
             budget_chain=planned_chain,
-            work_limits=effective_work_limits,
+            work_limits=resolve_work_limits(request.work_limits, parent),
             fingerprint=fingerprint,
             admitted_at_epoch_ms=now_ms,
         )
@@ -190,6 +187,91 @@ class AdmitExecution:
                 f"AdmissionRecord for {execution_id!r} belongs to another principal"
             )
         return record
+
+    async def get_observable_record(
+        self, execution_id: str, *, tenant_id: str, observer_id: str
+    ) -> AdmissionRecord:
+        """Load an AdmissionRecord for its principal or an authorized subscription owner."""
+        record = await self._admissions.get_by_execution_id(execution_id)
+        if record is None:
+            raise AdmissionNotFoundError(f"AdmissionRecord for {execution_id!r} not found")
+        if record.tenant_id == tenant_id and record.principal_id == observer_id:
+            return record
+        if self._observer_authorizer is not None and await self._observer_authorizer.can_observe(
+            tenant_id=tenant_id, observer_id=observer_id, record=record
+        ):
+            return record
+        raise AdmissionDeniedError(
+            f"AdmissionRecord for {execution_id!r} belongs to another principal"
+        )
+
+    async def list_records(
+        self,
+        *,
+        tenant_id: str,
+        principal_id: str,
+        program_id: UUID | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[AdmissionRecord, ...]:
+        """List AdmissionRecords owned or subscription-observable by caller (newest first)."""
+        principals: tuple[str, ...] | None = None
+        if self._observer_authorizer is not None:
+            extra = await self._observer_authorizer.observable_service_principals(
+                tenant_id=tenant_id, observer_id=principal_id
+            )
+            if extra:
+                principals = (principal_id, *extra)
+        rows = await self._admissions.list_by_principal(
+            tenant_id=tenant_id,
+            principal_id=principal_id,
+            principal_ids=principals,
+            program_id=program_id,
+            limit=limit,
+            offset=offset,
+        )
+        if principals is None or self._observer_authorizer is None:
+            return rows
+        visible: list[AdmissionRecord] = []
+        for row in rows:
+            if row.principal_id == principal_id or await self._observer_authorizer.can_observe(
+                tenant_id=tenant_id, observer_id=principal_id, record=row
+            ):
+                visible.append(row)
+        return tuple(visible)
+
+    async def claim_launch(self, execution_id: str, *, started_at_epoch_ms: int) -> bool:
+        return await self._admissions.claim_launch(
+            execution_id, started_at_epoch_ms=started_at_epoch_ms
+        )
+
+    async def release_launch_claim(self, execution_id: str) -> None:
+        await self._admissions.release_launch_claim(execution_id)
+
+    async def finish_launch(
+        self,
+        execution_id: str,
+        *,
+        status: ExecutionRunStatus,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        finished_at_epoch_ms: int,
+    ) -> None:
+        await self._admissions.finish_launch(
+            execution_id,
+            status=status,
+            error_code=error_code,
+            error_message=error_message,
+            finished_at_epoch_ms=finished_at_epoch_ms,
+        )
+
+    async def get_launch_state(self, execution_id: str) -> ExecutionLifecycleRecord | None:
+        return await self._admissions.get_launch_state(execution_id)
+
+    async def list_launch_states(
+        self, execution_ids: Sequence[str]
+    ) -> dict[str, ExecutionLifecycleRecord]:
+        return await self._admissions.list_launch_states(execution_ids)
 
     async def get_record_for_operator(self, execution_id: str) -> AdmissionRecord:
         """Load and integrity-verify an AdmissionRecord for an authorized platform operator."""
@@ -301,70 +383,3 @@ class AdmitExecution:
                 "another principal"
             )
         return parent
-
-    def _is_connection_backed_auth_resource(self, pinned_res: PinnedResourceRef) -> bool:
-        try:
-            desc = self._catalog.resource(pinned_res.type_key)
-        except UnknownDescriptorError:
-            desc = None
-        if desc is not None and _CONNECTION_TOKEN_HOST_PORT_KEY in desc.host_ports:
-            return True
-        return any(
-            self._catalog.port_satisfies(port_key, _HTTP_AUTH_PORT_KEY)
-            for port_key in pinned_res.provides
-        )
-
-    async def _resolve_and_pin_grants(
-        self,
-        request: AdmitExecutionRequest,
-        resources: tuple[PinnedResourceRef, ...],
-        program_owner: str,
-    ) -> tuple[PinnedConnectionGrant, ...]:
-        grants: list[PinnedConnectionGrant] = []
-        for pinned_res in sorted(resources, key=lambda r: str(r.resource_id)):
-            if not self._is_connection_backed_auth_resource(pinned_res):
-                continue
-            saved = await self._resources.get(pinned_res.resource_id)
-            if saved is None or saved.owner_id != program_owner:
-                raise AdmissionDeniedError(
-                    f"Pinned Auth Resource {pinned_res.resource_id} is missing or inaccessible"
-                )
-            if saved.version != pinned_res.version:
-                raise AdmissionDeniedError(
-                    f"Auth Resource {pinned_res.resource_id} drifted "
-                    f"(pinned v{pinned_res.version}, current v{saved.version}); republish required"
-                )
-            extracted = extract_connection_requirement(saved.config)
-            if extracted is None:
-                continue
-            req, resource_conn_id = extracted
-            if request.remote_execution and not self._allow_remote_connections:
-                raise RemoteConnectionPolicyDeniedError(
-                    "Remote Connection use requires Zero-Vault AttemptGateway & Egress Auth Proxy"
-                )
-            if self._connections is None:
-                raise AdmissionDeniedError(
-                    f"ConnectionService is required to resolve {req.provider_key!r} auth grant"
-                )
-            if req.principal_mode is PrincipalMode.OWNER:
-                if pinned_res.resource_id in request.connection_overrides:
-                    raise AdmissionDeniedError(
-                        f"Caller cannot override OWNER auth resource {pinned_res.resource_id}"
-                    )
-                target_principal = program_owner
-                explicit_id = resource_conn_id
-            else:
-                target_principal = request.principal_id
-                explicit_id = request.connection_overrides.get(pinned_res.resource_id)
-
-            grant = await self._connections.resolve_grant(
-                resource_id=pinned_res.resource_id,
-                tenant_id=request.tenant_id,
-                principal_id=target_principal,
-                provider_key=req.provider_key,
-                principal_mode=req.principal_mode,
-                required_scopes=req.required_scopes,
-                explicit_connection_id=explicit_id,
-            )
-            grants.append(grant)
-        return tuple(grants)

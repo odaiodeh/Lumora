@@ -8,9 +8,12 @@ from lumora.admissions.errors import (
     AdmissionNotFoundError,
     AdmissionValidationError,
 )
-from lumora.admissions.models import AdmitExecutionRequest
+from lumora.admissions.models import AdmitExecutionRequest, extract_connection_requirement
 from lumora.admissions.ports import ProgramExecutionAuthorizer
 from lumora.catalog import Catalog, UnknownDescriptorError
+from lumora.connections.errors import RemoteConnectionPolicyDeniedError
+from lumora.connections.models import PinnedConnectionGrant
+from lumora.connections.service import ConnectionService
 from lumora.operations.mediation import ExecutionPlacement
 from lumora.programs.revisions.drift import detect_revision_drift
 from lumora.programs.revisions.manifest import (
@@ -21,7 +24,18 @@ from lumora.programs.revisions.manifest import (
 )
 from lumora.programs.store import ProgramStore, StoredRevisionRecord
 from lumora.resources.store import ResourceStore
-from lumora.sdk import Mediation, TrustTier
+from lumora.sdk import (
+    ConnectionTokenPort,
+    HttpAuth,
+    Mediation,
+    PrincipalMode,
+    TrustTier,
+    get_host_port_metadata,
+    get_port_metadata,
+)
+
+_HTTP_AUTH_PORT_KEY = get_port_metadata(HttpAuth).key
+_CONNECTION_TOKEN_HOST_PORT_KEY = get_host_port_metadata(ConnectionTokenPort).key
 
 
 @dataclass(frozen=True)
@@ -218,3 +232,76 @@ async def load_and_verify_revision_closure(
         all_operations=tuple(ops_out),
         all_resources=sorted_resources,
     )
+
+
+def _is_connection_backed_auth_resource(catalog: Catalog, pinned_res: PinnedResourceRef) -> bool:
+    try:
+        desc = catalog.resource(pinned_res.type_key)
+    except UnknownDescriptorError:
+        desc = None
+    if desc is not None and _CONNECTION_TOKEN_HOST_PORT_KEY in desc.host_ports:
+        return True
+    return any(
+        catalog.port_satisfies(port_key, _HTTP_AUTH_PORT_KEY) for port_key in pinned_res.provides
+    )
+
+
+async def resolve_and_pin_grants(
+    *,
+    request: AdmitExecutionRequest,
+    resources: tuple[PinnedResourceRef, ...],
+    program_owner: str,
+    catalog: Catalog,
+    resource_store: ResourceStore,
+    connections: ConnectionService | None,
+    allow_remote_connections: bool,
+) -> tuple[PinnedConnectionGrant, ...]:
+    """Resolve and pin immutable ConnectionGrants for all connection-backed auth resources."""
+    grants: list[PinnedConnectionGrant] = []
+    for pinned_res in sorted(resources, key=lambda r: str(r.resource_id)):
+        if not _is_connection_backed_auth_resource(catalog, pinned_res):
+            continue
+        saved = await resource_store.get(pinned_res.resource_id)
+        if saved is None or saved.owner_id != program_owner:
+            raise AdmissionDeniedError(
+                f"Pinned Auth Resource {pinned_res.resource_id} is missing or inaccessible"
+            )
+        if saved.version != pinned_res.version:
+            raise AdmissionDeniedError(
+                f"Auth Resource {pinned_res.resource_id} drifted "
+                f"(pinned v{pinned_res.version}, current v{saved.version}); republish required"
+            )
+        extracted = extract_connection_requirement(saved.config)
+        if extracted is None:
+            continue
+        req, resource_conn_id = extracted
+        if request.remote_execution and not allow_remote_connections:
+            raise RemoteConnectionPolicyDeniedError(
+                "Remote Connection use requires Zero-Vault AttemptGateway & Egress Auth Proxy"
+            )
+        if connections is None:
+            raise AdmissionDeniedError(
+                f"ConnectionService is required to resolve {req.provider_key!r} auth grant"
+            )
+        if req.principal_mode is PrincipalMode.OWNER:
+            if pinned_res.resource_id in request.connection_overrides:
+                raise AdmissionDeniedError(
+                    f"Caller cannot override OWNER auth resource {pinned_res.resource_id}"
+                )
+            target_principal = program_owner
+            explicit_id = resource_conn_id
+        else:
+            target_principal = request.principal_id
+            explicit_id = request.connection_overrides.get(pinned_res.resource_id)
+
+        grant = await connections.resolve_grant(
+            resource_id=pinned_res.resource_id,
+            tenant_id=request.tenant_id,
+            principal_id=target_principal,
+            provider_key=req.provider_key,
+            principal_mode=req.principal_mode,
+            required_scopes=req.required_scopes,
+            explicit_connection_id=explicit_id,
+        )
+        grants.append(grant)
+    return tuple(grants)

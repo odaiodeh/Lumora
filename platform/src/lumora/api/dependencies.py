@@ -18,7 +18,7 @@ from lumora.executions.gateway.adapters import ArtifactWorkflowCredentialAdapter
 from lumora.executions.gateway.adapters.dispatcher import ZeroVaultExecutionDispatcher
 from lumora.executions.gateway.adapters.run_engine_envelope import LumoraAttemptEnvelopeProvider
 from lumora.policy import AdmissionPolicy
-from lumora.programs.occurrences import OccurrenceCursorPage
+from lumora.programs.occurrences import ExecutionEventPage, OccurrenceCursorPage
 from lumora.programs.revisions.publisher import ProgramPublishService
 from lumora.programs.store import ProgramStore
 from lumora.resources.library import ResourceLibraryService
@@ -40,6 +40,7 @@ from lumora.services.verification.service import VerificationService
 
 type Authenticator = Callable[[Request], Awaitable[Identity]]
 type OccurrenceLookup = Callable[..., Awaitable[OccurrenceCursorPage | None]]
+type EventLookup = Callable[..., Awaitable[ExecutionEventPage | None]]
 
 DEFAULT_TENANT_ID = "default"
 
@@ -58,6 +59,7 @@ class HttpServices:
     programs: ProgramStore | None = None
     program_publisher: ProgramPublishService | None = None
     occurrence_lookup: OccurrenceLookup | None = None
+    event_lookup: EventLookup | None = None
     oauth_apps: OAuthAppRegistry | None = None
     connections: ConnectionService | None = None
     credential_broker: CredentialBroker | None = None

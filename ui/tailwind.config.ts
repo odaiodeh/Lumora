@@ -1,13 +1,15 @@
 import type { Config } from "tailwindcss";
-import plugin from "tailwindcss/plugin";
 import animate from "tailwindcss-animate";
-import typography from "@tailwindcss/typography";
 
 export default {
   darkMode: ["class"],
-  content: ["./client/index.html", "./client/src/**/*.{js,jsx,ts,tsx}"],
+  content: ["./client/index.html", "./client/src/**/*.{ts,tsx}"],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ["Inter", "system-ui", "-apple-system", "sans-serif"],
+        mono: ["Fira Code", "ui-monospace", "SFMono-Regular", "monospace"],
+      },
       borderRadius: {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",
@@ -16,6 +18,7 @@ export default {
       colors: {
         background: "hsl(var(--background))",
         foreground: "hsl(var(--foreground))",
+        surface: "hsl(var(--surface))",
         card: {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
@@ -47,97 +50,8 @@ export default {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",
-        chart: {
-          "1": "hsl(var(--chart-1))",
-          "2": "hsl(var(--chart-2))",
-          "3": "hsl(var(--chart-3))",
-          "4": "hsl(var(--chart-4))",
-          "5": "hsl(var(--chart-5))",
-        },
-        sidebar: {
-          DEFAULT: "hsl(var(--sidebar-background))",
-          foreground: "hsl(var(--sidebar-foreground))",
-          primary: "hsl(var(--sidebar-primary))",
-          "primary-foreground": "hsl(var(--sidebar-primary-foreground))",
-          accent: "hsl(var(--sidebar-accent))",
-          "accent-foreground": "hsl(var(--sidebar-accent-foreground))",
-          border: "hsl(var(--sidebar-border))",
-          ring: "hsl(var(--sidebar-ring))",
-        },
-      },
-      keyframes: {
-        "accordion-down": {
-          from: {
-            height: "0",
-          },
-          to: {
-            height: "var(--radix-accordion-content-height)",
-          },
-        },
-        "accordion-up": {
-          from: {
-            height: "var(--radix-accordion-content-height)",
-          },
-          to: {
-            height: "0",
-          },
-        },
-      },
-      animation: {
-        "accordion-down": "accordion-down 0.2s ease-out",
-        "accordion-up": "accordion-up 0.2s ease-out",
       },
     },
   },
-  plugins: [
-    animate,
-    typography,
-    plugin(function({ addUtilities }) {
-      const newUtilities = {
-        '.input-dark-theme': {
-          'color': '#f9fafb !important',
-          '-webkit-text-fill-color': '#f9fafb !important',
-          'background-color': 'hsl(var(--input)) !important',
-          'border-color': 'hsl(var(--border)) !important',
-          '&::placeholder': {
-            'color': 'rgba(255, 255, 255, 0.5) !important',
-            '-webkit-text-fill-color': 'rgba(255, 255, 255, 0.5) !important',
-          },
-          '&::-webkit-input-placeholder': {
-            'color': 'rgba(255, 255, 255, 0.5) !important',
-            '-webkit-text-fill-color': 'rgba(255, 255, 255, 0.5) !important',
-          },
-          '&::-moz-placeholder': {
-            'color': 'rgba(255, 255, 255, 0.5) !important',
-            'opacity': '1 !important',
-          },
-          '&:-ms-input-placeholder': {
-            'color': 'rgba(255, 255, 255, 0.5) !important',
-          },
-          '&::-ms-input-placeholder': {
-            'color': 'rgba(255, 255, 255, 0.5) !important',
-          },
-          '&:focus': {
-            'color': '#f9fafb !important',
-          }
-        },
-        '.input-dark-theme-text-white': {
-          '&:focus': {
-            'color': '#f9fafb !important',
-            '-webkit-text-fill-color': '#f9fafb !important',
-          },
-          '&:not(:placeholder-shown)': {
-            'color': '#f9fafb !important',
-            '-webkit-text-fill-color': '#f9fafb !important',
-          }
-        },
-        '.select-dark-theme': {
-          'color': '#f9fafb !important',
-          'background-color': 'hsl(var(--background)) !important',
-          'border-color': 'hsl(var(--border)) !important',
-        }
-      }
-      addUtilities(newUtilities)
-    })
-  ],
+  plugins: [animate],
 } satisfies Config;

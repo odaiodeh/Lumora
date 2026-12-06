@@ -4,6 +4,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Mapping
+from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
@@ -118,6 +119,27 @@ def extract_connection_requirement(
     else:
         raise AdmissionValidationError("Auth resource connection_id must be a UUID string")
     return req, explicit_id
+
+
+class ExecutionRunStatus(StrEnum):
+    """Authoritative durable lifecycle status of an admitted execution."""
+
+    ADMITTED = "admitted"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ExecutionLifecycleRecord(SdkModel):
+    """Durable per-execution launch claim and sanitized terminal state (zero raw tracebacks)."""
+
+    execution_id: str = Field(min_length=1)
+    status: ExecutionRunStatus
+    error_code: str | None = None
+    error_message: str | None = None
+    started_at_epoch_ms: StrictInt = Field(ge=0)
+    finished_at_epoch_ms: StrictInt | None = Field(default=None, ge=0)
 
 
 class AdmitExecutionRequest(SdkModel):

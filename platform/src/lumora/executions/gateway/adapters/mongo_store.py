@@ -10,9 +10,18 @@ from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import DuplicateKeyError
 
+from lumora.executions.gateway.adapters.mongo_queries import (
+    list_approvals_for_execution_mongo,
+    list_execution_events_mongo,
+    resolve_approval_mongo,
+)
 from lumora.executions.gateway.control import ControlEnvelope, ControlFrame, ControlPollResponse
 from lumora.executions.gateway.errors import AttemptTokenError, GatewayConflictError
-from lumora.executions.gateway.ports import StoredApprovalRecord, StoredAttemptSession
+from lumora.executions.gateway.ports import (
+    ExecutionApprovalRecord,
+    StoredApprovalRecord,
+    StoredAttemptSession,
+)
 from lumora.operations.context import RecordedEvent
 from lumora.sdk import ApprovalDecision, BudgetReport
 
@@ -22,21 +31,12 @@ class MongoAttemptStateStore:
 
     def __init__(self, database: AsyncDatabase[dict[str, Any]]) -> None:
         wc = WriteConcern(w="majority")
-        self._fences: AsyncCollection[dict[str, Any]] = database.get_collection(
-            "v4_gateway_fences", write_concern=wc
-        )
-        self._sessions: AsyncCollection[dict[str, Any]] = database.get_collection(
-            "v4_gateway_sessions", write_concern=wc
-        )
-        self._control: AsyncCollection[dict[str, Any]] = database.get_collection(
-            "v4_gateway_control_streams", write_concern=wc
-        )
-        self._events: AsyncCollection[dict[str, Any]] = database.get_collection(
-            "v4_gateway_events", write_concern=wc
-        )
-        self._approvals: AsyncCollection[dict[str, Any]] = database.get_collection(
-            "v4_gateway_approvals", write_concern=wc
-        )
+        coll = database.get_collection
+        self._fences: AsyncCollection[dict[str, Any]] = coll("v4_gateway_fences", write_concern=wc)
+        self._sessions = coll("v4_gateway_sessions", write_concern=wc)
+        self._control = coll("v4_gateway_control_streams", write_concern=wc)
+        self._events = coll("v4_gateway_events", write_concern=wc)
+        self._approvals = coll("v4_gateway_approvals", write_concern=wc)
 
     async def initialize(self) -> None:
         await self._sessions.create_index(
@@ -120,15 +120,19 @@ class MongoAttemptStateStore:
                     )
                 prior_token_id = updated_fence.get("active_token_id")
                 if isinstance(prior_token_id, str) and prior_token_id:
+                    revoke = {
+                        "$set": {
+                            "status": "revoked",
+                            "payload.status": "revoked",
+                            "sealed_taints": [],
+                        }
+                    }
                     await self._sessions.update_one(
-                        {"_id": prior_token_id, "status": "active"},
-                        {
-                            "$set": {
-                                "status": "revoked",
-                                "payload.status": "revoked",
-                                "sealed_taints": [],
-                            }
-                        },
+                        {"_id": prior_token_id, "status": "active"}, revoke
+                    )
+                    await self._approvals.update_many(
+                        {"token_id": prior_token_id, "payload.decision": None},
+                        {"$set": {"attempt_active": False}},
                     )
         except BaseException:
             await self._sessions.update_one(
@@ -145,8 +149,7 @@ class MongoAttemptStateStore:
     async def is_active_token(
         self, token_id: str, *, execution_id: str, call_key: str
     ) -> bool:
-        fid = self._fence_id(execution_id, call_key)
-        fence = await self._fences.find_one({"_id": fid})
+        fence = await self._fences.find_one({"_id": self._fence_id(execution_id, call_key)})
         if fence is None or fence.get("terminal") or fence.get("active_token_id") != token_id:
             return False
         sess = await self._sessions.find_one({"_id": token_id, "status": "active"}, {"_id": 1})
@@ -158,17 +161,27 @@ class MongoAttemptStateStore:
         )
         return doc is not None
 
-    async def get_active_token_for_execution(
+    async def list_active_tokens_for_execution(
         self, execution_id: str, *, approval_id: str
-    ) -> str | None:
-        doc = await self._approvals.find_one(
-            {"execution_id": execution_id, "approval_id": approval_id}
-        )
-        if doc is None:
-            return None
-        tid = str(doc["token_id"])
-        sess = await self._sessions.find_one({"_id": tid, "status": "active"})
-        return tid if sess is not None else None
+    ) -> tuple[str, ...]:
+        docs = await self._approvals.find(
+            {"execution_id": execution_id, "approval_id": approval_id}, {"token_id": 1}
+        ).to_list(length=None)
+        if not docs:
+            return ()
+        tids = [str(d["token_id"]) for d in docs]
+        sess_docs = await self._sessions.find(
+            {"_id": {"$in": tids}, "status": "active"}
+        ).to_list(length=None)
+        active: list[str] = []
+        for doc in sess_docs:
+            sess = StoredAttemptSession.model_validate(doc["payload"])
+            tid = sess.claims.token_id
+            if await self.is_active_token(
+                tid, execution_id=execution_id, call_key=sess.claims.call_key
+            ):
+                active.append(tid)
+        return tuple(active)
 
     async def list_active_sessions_for_scope(
         self, root_execution_id: str, scope_id: str
@@ -197,6 +210,10 @@ class MongoAttemptStateStore:
         )
         if doc is None:
             return None
+        await self._approvals.update_many(
+            {"token_id": token_id, "payload.decision": None},
+            {"$set": {"attempt_active": False}},
+        )
         sess = StoredAttemptSession.model_validate(doc["payload"])
         if mark_terminal:
             fid = self._fence_id(sess.claims.execution_id, sess.claims.call_key)
@@ -316,6 +333,11 @@ class MongoAttemptStateStore:
         docs = await cursor.to_list(length=None)
         return tuple(RecordedEvent.model_validate(d["payload"]) for d in docs)
 
+    async def list_events_for_execution(
+        self, execution_id: str
+    ) -> tuple[tuple[str, RecordedEvent, int], ...]:
+        return await list_execution_events_mongo(self._sessions, self._events, execution_id)
+
     async def upsert_approval(
         self, token_id: str, approval: StoredApprovalRecord
     ) -> StoredApprovalRecord:
@@ -328,6 +350,7 @@ class MongoAttemptStateStore:
                     "token_id": token_id,
                     "execution_id": sess.claims.execution_id,
                     "approval_id": approval.approval_id,
+                    "attempt_active": sess.status == "active",
                     "payload": approval.model_dump(mode="json"),
                 }
             )
@@ -345,27 +368,19 @@ class MongoAttemptStateStore:
             return existing
 
     async def resolve_approval(
-        self, token_id: str, approval_id: str, decision: ApprovalDecision
+        self,
+        token_id: str,
+        approval_id: str,
+        decision: ApprovalDecision,
+        *,
+        require_active: bool = False,
     ) -> tuple[StoredApprovalRecord, bool]:
-        """Atomically record ONE immutable decision; reject conflicting overwrites."""
-        dec_dict = decision.model_dump(mode="json")
-        updated_doc = await self._approvals.find_one_and_update(
-            {"token_id": token_id, "approval_id": approval_id, "payload.decision": None},
-            {"$set": {"payload.decision": dec_dict}},
-            return_document=ReturnDocument.AFTER,
-        )
-        if updated_doc is not None:
-            return StoredApprovalRecord.model_validate(updated_doc["payload"]), True
-        existing_doc = await self._approvals.find_one(
-            {"token_id": token_id, "approval_id": approval_id}
-        )
-        if existing_doc is None:
-            raise GatewayConflictError(f"Approval {approval_id!r} not found for attempt")
-        existing = StoredApprovalRecord.model_validate(existing_doc["payload"])
-        if existing.decision == decision:
-            return existing, False
-        raise GatewayConflictError(
-            f"Approval {approval_id!r} is already decided with a conflicting decision"
+        return await resolve_approval_mongo(
+            self._approvals,
+            token_id=token_id,
+            approval_id=approval_id,
+            decision=decision,
+            require_active=require_active,
         )
 
     async def get_approval(
@@ -377,6 +392,17 @@ class MongoAttemptStateStore:
     async def list_approvals(self, token_id: str) -> tuple[StoredApprovalRecord, ...]:
         docs = await self._approvals.find({"token_id": token_id}).to_list(length=None)
         return tuple(StoredApprovalRecord.model_validate(d["payload"]) for d in docs)
+
+    async def list_approvals_for_execution(
+        self, execution_id: str, *, pending_only: bool = False
+    ) -> tuple[ExecutionApprovalRecord, ...]:
+        return await list_approvals_for_execution_mongo(
+            self._approvals,
+            self._sessions,
+            execution_id=execution_id,
+            pending_only=pending_only,
+            is_active_fn=self.is_active_token,
+        )
 
     async def next_topup_seq(self, token_id: str) -> int:
         doc = await self._sessions.find_one_and_update(
@@ -397,14 +423,8 @@ class MongoAttemptStateStore:
         doc = await self._sessions.find_one_and_update(
             {"_id": token_id, "usage_ids": {"$ne": usage_id}},
             {
-                "$push": {
-                    "usage_ids": usage_id,
-                    "usage_reports": report.model_dump(mode="json"),
-                },
-                "$inc": {
-                    "payload.spent_microusd": delta_cost,
-                    "payload.spent_tokens": delta_toks,
-                },
+                "$push": {"usage_ids": usage_id, "usage_reports": report.model_dump(mode="json")},
+                "$inc": {"payload.spent_microusd": delta_cost, "payload.spent_tokens": delta_toks},
             },
             return_document=ReturnDocument.AFTER,
         )
@@ -417,6 +437,5 @@ class MongoAttemptStateStore:
 
     async def list_usage_reports(self, token_id: str) -> tuple[BudgetReport, ...]:
         doc = await self._sessions.find_one({"_id": token_id}, projection={"usage_reports": 1})
-        if doc is None:
-            return ()
-        return tuple(BudgetReport.model_validate(r) for r in doc.get("usage_reports", ()))
+        rows = () if doc is None else doc.get("usage_reports", ())
+        return tuple(BudgetReport.model_validate(r) for r in rows)

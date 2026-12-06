@@ -261,6 +261,7 @@ async def compose_platform(settings: PlatformSettings) -> AsyncIterator[HttpServ
             occurrence_registry=occurrence_registry,
         )
         resources.callback(remote_dispatcher.close)
+        resources.push_async_callback(dp7.execution_runner.close)
 
         artifacts: ArtifactService | None = None
         if settings.artifact_directory is not None:
@@ -279,6 +280,7 @@ async def compose_platform(settings: PlatformSettings) -> AsyncIterator[HttpServ
             programs=program_store,
             program_publisher=program_publisher,
             occurrence_lookup=occurrence_registry.lookup,
+            event_lookup=occurrence_registry.lookup_events,
             oauth_apps=dp7.oauth_apps,
             connections=dp7.connections,
             credential_broker=dp7.credential_broker,

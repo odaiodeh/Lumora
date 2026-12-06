@@ -1,39 +1,33 @@
-# UI ownership and integration
+# UI Architecture (6-Layer Strictly Lower-Triangular DSM)
 
-The UI reuses the React Flow authoring canvas, resource/dependency pickers,
-configuration inspectors, session interaction and execution indicators. Programs
-have one library/lifecycle for graph and registered backend implementations.
+`ui/client/src/` enforces a clean-slate, hexagonal, 6-layer lower-triangular
+Design Structure Matrix (DSM) verified mechanically by `ui/tests/architecture.test.ts`:
 
 ```text
-React App (client/src/App.tsx)
-  |-- Programs: catalog, revision/configuration and graph authoring
-  |     features/programs/ + components/agentic-ai/
-  |-- Inventory: Element discovery and saved Resource configuration
-  |-- Execution: shared result/review/artifact/child inspector
-  |-- Sessions: optional conversation across executions
-  |-- Reviews, schedules, reporting, administration
-  |
-  +-- client/src/api/*             typed transport
-        |-- http/axiosAgentConfig  /api          -> platform FastAPI
-        +-- http/authClient        /identity/api -> Identity /api
+  Rank 1: contracts/  Pure TypeScript + Zod v4 wire schemas (zero React/HTTP)
+  Rank 2: ports/      Narrow ControlPlanePort & ExecutionStreamPort (<- 1)
+  Rank 3: adapters/   ControlPlaneClient & ResumableExecutionStream (<- 1, 2;
+                      in-memory test doubles live strictly in ui/tests/support/)
+  Rank 4: domain/     lumora.graph@1 <-> @xyflow/react codec, Dagre layout,
+                      schema Ref[P]/Slot[C] form resolver, micro-USD
+                      formatters, loop/drift validation (<- 1 only; zero React)
+  Rank 5: features/   Vertical slices: studio/, library/, inbox/, triggers/,
+                      palette/, shared/ (<- 1, 2, 4; NEVER imports adapters/)
+  Rank 6: shell/      ActivityRail, StudioShell, App.tsx composition root
+                      wiring ControlPlaneClient & ExecutionStreamPort (<- 1..5)
 ```
 
-`features/programs` owns reusable Program UX; backend schemas describe typed config,
-inputs and outputs. Transport clients do not schedule work, validate authority or
-contain provider SDK logic. The platform publishes revisions, captures saved
-resource closures, admits runs and projects live execution state. A Session is
-optional interaction state, not a second engine. Review responses require the
-actual authenticated human. Artifacts/checks identify retained evidence separately
-from successful execution. Placement selects admitted execution profiles and named
-environments, not credentials in canvas data.
+## Non-Negotiable UI Boundaries
 
-Vite and production nginx share canonical routes and same-origin cookies.
-Administrator and transparency-consent clients call platform services; they no
-longer require the removed RAG/admin applications. Team owner selection remains
-separate from the acting authenticated human.
-
-The full target remains a coherent canvas/workbench with nested Program drill-down,
-inline loops/conditions, occurrence/attempt history, contextual inspectors and
-accessible design. Current forms and inspectors prove functional journeys; they
-are not final UX acceptance. See [the target](../docs/architecture/README.md),
-[status](../docs/status.md) and [UI verification](README.md#verification).
+- **Single Transport Boundary:** Zero `fetch()` or `axios` calls outside `adapters/`.
+  `ControlPlaneClient` accepts configurable `baseUrl` and async auth headers so
+  future native desktop packaging works without changing feature code.
+- **Zero Legacy v3 Symbols:** All legacy v3 stores, blueprint editors, category
+  pickers, `$ref:` strings, and `react-flow-renderer` packages are deleted.
+- **Schema-Driven Discovery:** `Ref[P]` fields query `GET /api/resources?provides=<P>`;
+  `Slot[C]` / `ProgramSlot[C]` fields query `GET /api/callables?contract=<C>(&kind=program)`.
+- **Anti-Slop & Strict Types:** Strict TypeScript (`noUncheckedIndexedAccess`,
+  `noUnusedLocals`), zero `any`, zero `@ts-ignore`/`@ts-expect-error`, zero dead
+  modules, and every `.ts`/`.tsx` source module `<= 400` lines.
+- **Out of Scope (Post-v4):** Native desktop packaging, MCP server/CLI, and live
+  mid-run `SteerFrame` steering have zero dead stubs in `ui/`.

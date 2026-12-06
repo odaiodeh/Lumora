@@ -1,13 +1,20 @@
-"""MongoDB immutable AdmissionStore enforcing unique execution_id and idempotency keys."""
+"""MongoDB immutable AdmissionStore with durable atomic launch claims & lifecycle state."""
 
+from collections.abc import Collection, Sequence
 from typing import Any
+from uuid import UUID
 
-from pymongo import ASCENDING, WriteConcern
+from pymongo import ASCENDING, DESCENDING, WriteConcern
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import DuplicateKeyError
 
 from lumora.admissions.errors import AdmissionConflictError
-from lumora.admissions.models import AdmissionRecord, verify_admission_record_integrity
+from lumora.admissions.models import (
+    AdmissionRecord,
+    ExecutionLifecycleRecord,
+    ExecutionRunStatus,
+    verify_admission_record_integrity,
+)
 
 
 def _parse_verified(doc: dict[str, Any]) -> AdmissionRecord:
@@ -15,16 +22,27 @@ def _parse_verified(doc: dict[str, Any]) -> AdmissionRecord:
     return verify_admission_record_integrity(record)
 
 
+def _parse_lifecycle(doc: dict[str, Any]) -> ExecutionLifecycleRecord:
+    return ExecutionLifecycleRecord.model_validate({k: v for k, v in doc.items() if k != "_id"})
+
+
 class MongoAdmissionStore:
-    """MongoDB persistence adapter for immutable AdmissionRecords (K-08)."""
+    """MongoDB persistence adapter for immutable AdmissionRecords & durable launch claims."""
 
     def __init__(self, database: AsyncDatabase[dict[str, Any]]) -> None:
-        self._col = database.get_collection(
-            "v4_admissions", write_concern=WriteConcern(w="majority")
-        )
+        wc = WriteConcern(w="majority")
+        self._col = database.get_collection("v4_admissions", write_concern=wc)
+        self._launches = database.get_collection("v4_execution_launches", write_concern=wc)
 
     async def initialize(self) -> None:
         await self._col.create_index([("root_execution_id", ASCENDING)])
+        await self._col.create_index(
+            [
+                ("tenant_id", ASCENDING),
+                ("principal_id", ASCENDING),
+                ("admitted_at_epoch_ms", DESCENDING),
+            ]
+        )
         await self._col.create_index(
             [("tenant_id", ASCENDING), ("principal_id", ASCENDING), ("idempotency_key", ASCENDING)],
             unique=True,
@@ -86,3 +104,88 @@ class MongoAdmissionStore:
             .to_list(length=None)
         )
         return tuple(_parse_verified(doc) for doc in docs)
+
+    async def list_by_principal(
+        self,
+        *,
+        tenant_id: str,
+        principal_id: str,
+        principal_ids: Collection[str] | None = None,
+        program_id: UUID | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[AdmissionRecord, ...]:
+        if isinstance(limit, bool) or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        if isinstance(offset, bool) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        allowed = sorted({principal_id, *(principal_ids or ())})
+        query: dict[str, Any] = {
+            "tenant_id": tenant_id,
+            "principal_id": {"$in": allowed} if len(allowed) > 1 else principal_id,
+        }
+        if program_id is not None:
+            query["program_id"] = str(program_id)
+        docs = (
+            await self._col.find(query)
+            .sort([("admitted_at_epoch_ms", DESCENDING), ("_id", ASCENDING)])
+            .skip(offset)
+            .limit(limit)
+            .to_list(length=limit)
+        )
+        return tuple(_parse_verified(doc) for doc in docs)
+
+    async def claim_launch(self, execution_id: str, *, started_at_epoch_ms: int) -> bool:
+        rec = ExecutionLifecycleRecord(
+            execution_id=execution_id,
+            status=ExecutionRunStatus.RUNNING,
+            started_at_epoch_ms=started_at_epoch_ms,
+        )
+        try:
+            await self._launches.insert_one({"_id": execution_id, **rec.model_dump(mode="json")})
+            return True
+        except DuplicateKeyError:
+            return False
+
+    async def release_launch_claim(self, execution_id: str) -> None:
+        await self._launches.delete_one(
+            {"_id": execution_id, "status": ExecutionRunStatus.RUNNING.value}
+        )
+
+    async def finish_launch(
+        self,
+        execution_id: str,
+        *,
+        status: ExecutionRunStatus,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        finished_at_epoch_ms: int,
+    ) -> None:
+        await self._launches.update_one(
+            {"_id": execution_id},
+            {
+                "$set": {
+                    "execution_id": execution_id,
+                    "status": status.value,
+                    "error_code": error_code,
+                    "error_message": error_message,
+                    "finished_at_epoch_ms": finished_at_epoch_ms,
+                },
+                "$setOnInsert": {"started_at_epoch_ms": finished_at_epoch_ms},
+            },
+            upsert=True,
+        )
+
+    async def get_launch_state(self, execution_id: str) -> ExecutionLifecycleRecord | None:
+        doc = await self._launches.find_one({"_id": execution_id})
+        return _parse_lifecycle(doc) if doc is not None else None
+
+    async def list_launch_states(
+        self, execution_ids: Sequence[str]
+    ) -> dict[str, ExecutionLifecycleRecord]:
+        if not execution_ids:
+            return {}
+        docs = await self._launches.find({"_id": {"$in": list(execution_ids)}}).to_list(
+            length=None
+        )
+        return {str(doc["_id"]): _parse_lifecycle(doc) for doc in docs}
