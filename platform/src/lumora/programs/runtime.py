@@ -155,6 +155,12 @@ class LocalProgramRuntime:
         fn = run_fn if callable(run_fn) else impl
         if not callable(fn):
             raise ProgramValidationError(f"Coordinator {coordinator_key!r} is not callable")
+        declared = getattr(cfg, "environments", None)
+        if isinstance(declared, Mapping):
+            for env_name in declared:
+                self._environment_bindings.setdefault(
+                    str(env_name), f"{self._execution_id}:{env_name}"
+                )
         try:
             raw = fn(self, cfg, to_json_dict(input_data))
             result = await raw if inspect.isawaitable(raw) else raw
@@ -212,7 +218,13 @@ class LocalProgramRuntime:
         call_key: str,
         timeout_seconds: float | None,
         budget_cap_microusd: int | None = None,
+        environment: str | None = None,
     ) -> JsonValue:
+        target_env = environment or binding.environment
+        if target_env is not None and target_env not in self._environment_bindings:
+            raise ProgramValidationError(
+                f"Operation {binding.operation_key!r} targets undeclared environment {target_env!r}"
+            )
         desc = self._catalog.operation(binding.operation_key)
         shape = self._catalog.evaluate_shape(binding.operation_key, binding.config)
         adapter = resolve_slot_adapter(
@@ -282,30 +294,18 @@ class LocalProgramRuntime:
         return rev.coordinator_key, dict(rev.config), f"{rev.program_id}@{rev.revision}"
 
     def _create_child_runtime(
-        self,
-        *,
-        child_exec_id: str,
-        imported_envs: Mapping[str, str],
+        self, *, child_exec_id: str, imported_envs: Mapping[str, str],
         child_budget_hook: ExecutionBudgetHook | None,
     ) -> LocalProgramRuntime:
         child_rt = LocalProgramRuntime(
-            self._catalog,
-            self._invoker,
-            owner_id=self._owner_id,
-            program_store=self._program_store,
-            execution_id=child_exec_id,
-            root_execution_id=self._root_execution_id,
-            placement=self._placement,
-            host_ports=self._host_ports,
-            approval_handler=self._approval_handler,
-            environment_bindings=imported_envs,
-            blob_store=self._blob_store,
-            budget_hook=child_budget_hook,
-            occurrence_registry=self._occurrence_registry,
-            occurrence_owner_id=self._occurrence_owner_id,
-            clock_ms=self._clock_ms,
-            max_depth=self._max_depth,
-            depth=self._depth + 1,
+            self._catalog, self._invoker, owner_id=self._owner_id,
+            program_store=self._program_store, execution_id=child_exec_id,
+            root_execution_id=self._root_execution_id, placement=self._placement,
+            host_ports=self._host_ports, approval_handler=self._approval_handler,
+            environment_bindings=imported_envs, blob_store=self._blob_store,
+            budget_hook=child_budget_hook, occurrence_registry=self._occurrence_registry,
+            occurrence_owner_id=self._occurrence_owner_id, clock_ms=self._clock_ms,
+            max_depth=self._max_depth, depth=self._depth + 1,
         )
         self._children[child_exec_id] = child_rt
         return child_rt
@@ -413,6 +413,7 @@ class LocalProgramRuntime:
             binding, to_json_dict(input_data), slot_contract=slot_contract, occ_key=occ_key,
             call_key=call_key, timeout_seconds=timeout,
             budget_cap_microusd=options.budget_cap_microusd if options else None,
+            environment=options.environment if options else None,
         )
 
     async def emit_event(

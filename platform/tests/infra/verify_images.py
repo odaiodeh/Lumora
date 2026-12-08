@@ -1,4 +1,4 @@
-"""Compare installed platform/receiver Python sources with the exact local build inputs."""
+"""Compare installed platform/receiver Python sources with the exact local build inputs (v4)."""
 
 import argparse
 import hashlib
@@ -9,42 +9,76 @@ from pathlib import Path
 CHECK = """
 import hashlib
 import json
+import os
+import shutil
 import sys
 import sysconfig
-import shutil
 from importlib.util import find_spec
 from pathlib import Path
 
-from lumora.programs.domain.models import ProgramDefinition
-from lumora.programs.service import ProgramService
-from lumora.executions.domain.context import ExecutionContext
-from lumora.executions.context import ExecutionContextHolder
-from lumora.executions.service import ExecutionService
+from lumora.bootstrap.receiver import ZeroVaultReceiverSettings, invoke_zero_vault_from_run_engine
+from lumora.catalog import Catalog
+from lumora.executions.gateway import FORBIDDEN_ZERO_VAULT_ENV_VARS
+from lumora.programs import LocalProgramRuntime
+from lumora.sdk import OwnedEnvironmentSpec
 
-expected = json.load(sys.stdin)
-site = Path(sysconfig.get_paths()['purelib'])
-different = [name for name, digest in expected.items()
-             if not (site / name).is_file()
-             or hashlib.sha256((site / name).read_bytes()).hexdigest() != digest]
+payload = json.load(sys.stdin)
+expected = payload["files"]
+is_receiver = bool(payload["is_receiver"])
+site = Path(sysconfig.get_paths()["purelib"])
+
+different = []
+for name, digest in expected.items():
+    target = Path(name) if name.startswith("/") else (site / name)
+    if not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != digest:
+        different.append(name)
 if different:
-    raise SystemExit('Missing or changed installed sources: ' + ', '.join(different))
-assert ProgramDefinition.__module__ == 'lumora.programs.domain.models'
-assert ProgramService.__module__ == 'lumora.programs.service'
-assert ExecutionContext.__module__ == 'lumora.executions.domain.context'
-assert ExecutionContextHolder.__module__ == 'lumora.executions.context'
-assert ExecutionService.__module__ == 'lumora.executions.service'
-assert find_spec('mas') is None, 'Replaced Program namespace is still installed'
-for retired in ('unifai', 'unifai_plugins', 'flareward', 'flareward_plugins', 'lumora_plugins'):
-    assert find_spec(retired) is None, 'Retired namespace is still installed: ' + retired
-assert find_spec('lumora.bootstrap.cli') is None, 'Replaced CLI is still installed'
-assert find_spec('lumora.elements.behaviors.workload_capable') is None
-assert find_spec('lumora.elements.behaviors.iem_capable') is None
-assert find_spec('lumora.elements.messaging.protocol.factory') is None
-assert find_spec('lumora.elements.messaging.protocol.messenger') is None
-assert find_spec('lumora.elements.messaging.protocol.utils') is None
-assert find_spec('lumora.resources.builtin_service') is None
-assert shutil.which('mas') is None, 'Replaced console command is still installed'
-print(json.dumps({'matched_python_files': len(expected), 'retired_paths_absent': True}))
+    raise SystemExit("Missing or changed installed sources: " + ", ".join(different[:20]))
+
+assert Catalog.__module__.startswith("lumora.catalog")
+assert LocalProgramRuntime.__module__ == "lumora.programs.runtime"
+assert OwnedEnvironmentSpec.__module__ == "lumora.sdk.environments"
+assert invoke_zero_vault_from_run_engine.__module__ == "lumora.bootstrap.receiver"
+
+for retired in (
+    "mas",
+    "unifai",
+    "unifai_plugins",
+    "flareward",
+    "flareward_plugins",
+    "lumora_plugins",
+    "lumora.elements",
+    "lumora.bootstrap.cli",
+):
+    assert find_spec(retired) is None, "Retired namespace is still installed: " + retired
+assert shutil.which("mas") is None, "Replaced console command is still installed"
+
+if is_receiver:
+    # ADR-0002 S-05: Zero-Vault receiver image has zero DB drivers and zero vault env vars.
+    assert find_spec("pymongo") is None, "Zero-Vault receiver must not install pymongo"
+    assert find_spec("redis") is None, "Zero-Vault receiver must not install redis"
+    forbidden_fields = {
+        "mongo_uri",
+        "mongo_database",
+        "redis_url",
+        "redis_uri",
+        "credential_encryption_key",
+        "attempt_token_signing_key",
+        "secret_key",
+    }
+    assert not (set(ZeroVaultReceiverSettings.model_fields) & forbidden_fields)
+    leaked = [k for k in os.environ if k.upper() in FORBIDDEN_ZERO_VAULT_ENV_VARS]
+    assert not leaked, f"Leaked vault env vars in receiver image: {leaked!r}"
+
+print(
+    json.dumps(
+        {
+            "matched_python_files": len(expected),
+            "retired_paths_absent": True,
+            "zero_vault_verified": is_receiver,
+        }
+    )
+)
 """
 
 
@@ -56,7 +90,7 @@ def main() -> None:
     parser.add_argument(
         "--platform",
         action="store_true",
-        help="Check a production image without receiver test fixtures",
+        help="Check a production Control Plane / Temporal worker image without receiver fixtures",
     )
     arguments = parser.parse_args()
     mappings = {
@@ -67,7 +101,7 @@ def main() -> None:
     }
     if not arguments.platform:
         mappings[application / "platform/tests/support"] = "/opt/test-fixtures/support"
-    expected = {}
+    expected: dict[str, str] = {}
     for source, package in mappings.items():
         if not source.is_dir():
             parser.error(f"Missing build source directory: {source}")
@@ -76,8 +110,8 @@ def main() -> None:
                 path.read_bytes()
             ).hexdigest()
     images = arguments.image or [
-        "lumora-receiver:rename-20261110",
-        "lumora-sandbox:rename-20261110",
+        "lumora-receiver:v4-m8",
+        "lumora-sandbox:v4-m8",
     ]
     for name in images:
         identity = subprocess.check_output(
@@ -85,7 +119,7 @@ def main() -> None:
         ).strip()
         result = subprocess.run(
             ["docker", "run", "--rm", "-i", "--entrypoint", "python", name, "-c", CHECK],
-            input=json.dumps(expected),
+            input=json.dumps({"files": expected, "is_receiver": not arguments.platform}),
             text=True,
             capture_output=True,
             check=False,

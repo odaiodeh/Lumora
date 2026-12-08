@@ -23,6 +23,7 @@ class ReceiverEvidence:
     non_root: bool
     host_access: bool
     mounted_secrets: bool
+    automount_sa_token: bool
     environment_names: frozenset[str]
 
 
@@ -32,14 +33,7 @@ class DeploymentBackend:
     target: ExecutorConfig
     assert_clean: Callable[[], Awaitable[None]]
     configured: Callable[
-        [dict[str, str], tuple[NetworkEndpoint, ...]], AbstractAsyncContextManager[ExecutorConfig]
+        [tuple[NetworkEndpoint, ...]], AbstractAsyncContextManager[ExecutorConfig]
     ]
     namespace: str | None = None
     inspect_receiver: Callable[[], Awaitable[ReceiverEvidence]] | None = None
-
-    def verify(self, proof: dict) -> None:
-        assert proof["system"] == "Linux"
-        assert proof["hostname"] and proof["pid"] > 0
-        assert proof["image_marker"] == "lumora-platform-e2e-v1"
-        assert proof["namespace"] == self.namespace
-        assert proof["dependencies"] == ["middle", "leaf"]

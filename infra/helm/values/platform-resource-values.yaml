@@ -9,16 +9,19 @@ platform_server:
       memory: 2Gi
   image:
     repository: images.paas.redhat.com/lumora/platform
-    tag: latest
+    tag: v4
   service:
     type: ClusterIP
     port: '8003'
   env:
-    LUMORA_HOST: '{"runner_type":"temporal","endpoint":"temporal:7233","namespace":"default","task_queue":"lumora-programs-v2"}'
+    LUMORA_HOST: '{"runner_type":"temporal","endpoint":"temporal:7233","namespace":"default","task_queue":"lumora-programs-v4"}'
     LUMORA_MONGO_URI: mongodb://mongodb:27017
     LUMORA_STORAGE: mongo
     LUMORA_AUTHENTICATION: session
     LUMORA_HTTP_WORKERS: '1'
+    LUMORA_ATTEMPT_GATEWAY_URL: http://lumora-platform-be.lumora.svc.cluster.local:8003
+    LUMORA_DEFAULT_EXECUTION_PROFILE: trusted-worker
+    LUMORA_EXECUTION_PROFILES: '{"trusted-worker":{"runner_type":"thread"},"k8s-sandbox":{"runner_type":"k8s","image":"images.paas.redhat.com/lumora/receiver:v4","namespace":"lumora-sandboxes","service_account":"lumora-receiver"}}'
 platform_temporal_worker:
   replicaCount: 1
   resources:
@@ -30,14 +33,18 @@ platform_temporal_worker:
       memory: 2Gi
   image:
     repository: images.paas.redhat.com/lumora/platform
-    tag: latest
+    tag: v4
   service:
     type: ClusterIP
     port: '8003'
   env:
-    LUMORA_HOST: '{"runner_type":"temporal","endpoint":"temporal:7233","namespace":"default","task_queue":"lumora-programs-v2"}'
+    LUMORA_HOST: '{"runner_type":"temporal","endpoint":"temporal:7233","namespace":"default","task_queue":"lumora-programs-v4"}'
     LUMORA_MONGO_URI: mongodb://mongodb:27017
     LUMORA_STORAGE: mongo
+    LUMORA_ATTEMPT_GATEWAY_URL: http://lumora-platform-be.lumora.svc.cluster.local:8003
+    LUMORA_ENVIRONMENT_STORE_PATH: /app/shared/lumora-environments.sqlite
+    LUMORA_DEFAULT_EXECUTION_PROFILE: trusted-worker
+    LUMORA_EXECUTION_PROFILES: '{"trusted-worker":{"runner_type":"thread"},"k8s-sandbox":{"runner_type":"k8s","image":"images.paas.redhat.com/lumora/receiver:v4","namespace":"lumora-sandboxes","service_account":"lumora-receiver"}}'
 storage:
   volumeName: lumora-platform-shared-storage
   requestedSize: 50Gi

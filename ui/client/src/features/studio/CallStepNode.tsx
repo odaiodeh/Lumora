@@ -75,6 +75,14 @@ export function CallStepNode({
         <div className="flex flex-wrap items-center gap-1">
           {data.effects && <EffectsBadge effects={data.effects} />}
           {data.mediation && <MediationBadge mediation={data.mediation} />}
+          {data.environment && (
+            <span
+              data-testid={`step-env-badge-${data.uid}`}
+              className="rounded border border-sky-500/35 bg-sky-500/10 px-1 py-0.5 font-mono text-[9px] text-sky-300"
+            >
+              env:{data.environment}
+            </span>
+          )}
           {data.pinnedRevision !== null && data.pinnedRevision !== undefined && (
             <span className="rounded border border-violet-500/30 bg-violet-500/10 px-1 py-0.5 font-mono text-[9px] text-violet-300">
               @r{data.pinnedRevision}

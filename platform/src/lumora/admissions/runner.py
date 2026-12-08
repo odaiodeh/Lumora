@@ -21,8 +21,10 @@ from lumora.admissions.models import (
     ExecutionRunStatus,
     identity_from_principal,
 )
+from lumora.admissions.ports import AdmittedProgramLauncher
 from lumora.admissions.service import AdmitExecution
 from lumora.admissions.validation import verify_stored_revision_digest
+from lumora.budgets.models import compute_default_budget_estimates
 from lumora.budgets.ports import BudgetLedger
 from lumora.budgets.service import LedgerBudgetHook, ScopeCancellationController
 from lumora.catalog import Catalog
@@ -48,32 +50,31 @@ class AdmittedExecutionResult:
 
     admission: AdmissionRecord
     output: JsonValue
-    runtime: LocalProgramRuntime
+    runtime: LocalProgramRuntime | None = None
+    occurrence_count: int | None = None
 
 
 @dataclass(frozen=True)
 class _PreparedExecution:
     record: AdmissionRecord
     revision: StoredRevisionRecord
-    runtime: LocalProgramRuntime
-    controller: ScopeCancellationController
+    manifest: RevisionManifest
+    runtime: LocalProgramRuntime | None
+    controller: ScopeCancellationController | None
     started_at_epoch_ms: int
+    use_launcher: bool = False
 
 
 class AdmittedExecutionRunner:
     """Canonical execution boundary enforcing durable launch claims, placement, and budgets."""
 
     def __init__(
-        self,
-        *,
-        admissions: AdmitExecution,
-        catalog: Catalog,
-        program_store: ProgramStore,
-        resource_store: ResourceStore,
-        invoker: OperationInvoker,
+        self, *, admissions: AdmitExecution, catalog: Catalog, program_store: ProgramStore,
+        resource_store: ResourceStore, invoker: OperationInvoker,
         budget_ledger: BudgetLedger | None = None,
         work_budgets: WorkBudgetRepository | None = None,
         occurrence_registry: OccurrenceRegistry | None = None,
+        program_launcher: AdmittedProgramLauncher | None = None,
         host_placement: ExecutionPlacement = ExecutionPlacement.TRUSTED,
         default_reserve_microusd: int = _DEFAULT_RESERVE_MICROUSD,
         default_reserve_tokens: int = _DEFAULT_RESERVE_TOKENS,
@@ -89,6 +90,7 @@ class AdmittedExecutionRunner:
         self._budget_ledger = budget_ledger
         self._work_budgets = work_budgets
         self._occurrences = occurrence_registry
+        self._program_launcher = program_launcher
         self._host_placement = host_placement
         self._default_reserve_microusd = default_reserve_microusd
         self._default_reserve_tokens = default_reserve_tokens
@@ -225,29 +227,15 @@ class AdmittedExecutionRunner:
             return (0, 0)
         if override_microusd is not None and override_tokens is not None:
             return (override_microusd, override_tokens)
-        chain_ids = set(record.budget.scope_ids)
-        snaps = [
-            s
-            for s in await self._budget_ledger.list_scopes(record.budget.root_execution_id)
-            if s.scope.scope_id in chain_ids
-        ]
-        cost_caps = [
-            s.scope.max_cost_microusd for s in snaps if s.scope.max_cost_microusd is not None
-        ]
-        token_caps = [s.scope.max_tokens for s in snaps if s.scope.max_tokens is not None]
-        est_cost = (
-            override_microusd
-            if override_microusd is not None
-            else (max(1, min(self._default_reserve_microusd, min(cost_caps))) if cost_caps else 0)
+        snaps = await self._budget_ledger.list_scopes(record.budget.root_execution_id)
+        return compute_default_budget_estimates(
+            snaps,
+            record.budget.scope_ids,
+            override_microusd=override_microusd,
+            override_tokens=override_tokens,
+            default_cost=self._default_reserve_microusd,
+            default_tokens=self._default_reserve_tokens,
         )
-        est_tokens = (
-            override_tokens
-            if override_tokens is not None
-            else (
-                max(1, min(self._default_reserve_tokens, min(token_caps))) if token_caps else 0
-            )
-        )
-        return (est_cost, est_tokens)
 
     def _build_local_runtime(
         self,
@@ -288,16 +276,9 @@ class AdmittedExecutionRunner:
         )
 
     async def _prepare_execution(
-        self,
-        execution_id: str,
-        *,
-        tenant_id: str,
-        principal_id: str,
-        input_data: Any,
-        host_ports: Mapping[str, object] | None,
-        approval_handler: ApprovalHandler | None,
-        default_estimate_microusd: int | None,
-        default_estimate_tokens: int | None,
+        self, execution_id: str, *, tenant_id: str, principal_id: str, input_data: Any,
+        host_ports: Mapping[str, object] | None, approval_handler: ApprovalHandler | None,
+        default_estimate_microusd: int | None, default_estimate_tokens: int | None,
         remote_execution: bool,
     ) -> _PreparedExecution:
         if not isinstance(input_data, Mapping):
@@ -305,8 +286,14 @@ class AdmittedExecutionRunner:
         record = await self._admissions.get_record(
             execution_id, tenant_id=tenant_id, principal_id=principal_id
         )
+        rev = await self._verify_execution_revision(record)
+        manifest = RevisionManifest.model_validate(rev.manifest)
+        use_launcher = self._program_launcher is not None and (
+            await self._program_launcher.should_launch(record, manifest)
+        )
         if (
-            record.placement is ExecutionPlacement.SANDBOXED
+            not use_launcher
+            and record.placement is ExecutionPlacement.SANDBOXED
             and self._host_placement is not ExecutionPlacement.SANDBOXED
         ):
             raise AdmissionDeniedError(
@@ -317,7 +304,6 @@ class AdmittedExecutionRunner:
             raise AdmissionDeniedError(
                 "BudgetLedger is required to execute an admitted ExecutionBudget"
             )
-        rev = await self._verify_execution_revision(record)
         started_ms = self._clock_ms()
         claimed = await self._admissions.claim_launch(execution_id, started_at_epoch_ms=started_ms)
         if not claimed:
@@ -325,6 +311,12 @@ class AdmittedExecutionRunner:
                 f"Execution {execution_id!r} has already been launched; refusing duplicate run"
             )
         try:
+            await self._enforce_work_limits(record)
+            if use_launcher:
+                return _PreparedExecution(
+                    record=record, revision=rev, manifest=manifest, runtime=None,
+                    controller=None, started_at_epoch_ms=started_ms, use_launcher=True,
+                )
             ports = await self._prepare_runtime_ports(
                 record, host_ports=host_ports, remote_execution=remote_execution
             )
@@ -333,22 +325,16 @@ class AdmittedExecutionRunner:
                 override_microusd=default_estimate_microusd,
                 override_tokens=default_estimate_tokens,
             )
-            await self._enforce_work_limits(record)
             controller = await self._acquire_root_controller(record.root_execution_id)
             runtime = self._build_local_runtime(
-                record,
-                ports=ports,
-                approval_handler=approval_handler,
-                controller=controller,
-                default_estimate_microusd=est_cost,
+                record, ports=ports, approval_handler=approval_handler,
+                controller=controller, default_estimate_microusd=est_cost,
                 default_estimate_tokens=est_tokens,
             )
             return _PreparedExecution(
-                record=record,
-                revision=rev,
-                runtime=runtime,
-                controller=controller,
-                started_at_epoch_ms=started_ms,
+                record=record, revision=rev, manifest=manifest, runtime=runtime,
+                controller=controller, started_at_epoch_ms=started_ms,
+                use_launcher=False,
             )
         except BaseException:
             await self._admissions.release_launch_claim(execution_id)
@@ -361,13 +347,27 @@ class AdmittedExecutionRunner:
         error_code: str | None = None
         error_message: str | None = None
         try:
-            output = await prepared.runtime.execute_coordinator(
-                prepared.revision.coordinator_key,
-                prepared.revision.config,
-                dict(input_data),
-            )
+            occ_count: int | None = None
+            if prepared.use_launcher and self._program_launcher is not None:
+                output = await self._program_launcher.launch(
+                    prepared.record,
+                    manifest=prepared.manifest,
+                    revision=prepared.revision,
+                    input_data=dict(input_data),
+                )
+                occ_count = await self._program_launcher.count_occurrences(prepared.record)
+            else:
+                assert prepared.runtime is not None
+                output = await prepared.runtime.execute_coordinator(
+                    prepared.revision.coordinator_key,
+                    prepared.revision.config,
+                    dict(input_data),
+                )
             return AdmittedExecutionResult(
-                admission=prepared.record, output=output, runtime=prepared.runtime
+                admission=prepared.record,
+                output=output,
+                runtime=prepared.runtime,
+                occurrence_count=occ_count,
             )
         except asyncio.CancelledError:
             terminal_status = ExecutionRunStatus.CANCELLED
@@ -379,7 +379,8 @@ class AdmittedExecutionRunner:
             error_code, error_message = sanitize_execution_error(exc)
             raise
         finally:
-            await self._release_root_controller(prepared.record.root_execution_id)
+            if prepared.controller is not None:
+                await self._release_root_controller(prepared.record.root_execution_id)
             await self._admissions.finish_launch(
                 prepared.record.execution_id,
                 status=terminal_status,

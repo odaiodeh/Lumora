@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import SecretStr
 from pymongo import AsyncMongoClient
 from runengine.adapters.coordination.config import LocalHostConfig
+from runengine.invocation.config import K8sRunnerConfig, ProcessRunnerConfig, ThreadRunnerConfig
 from runengine.invocation.envelope import AttemptOrigin
 from runengine.invocation.errors import InvocationInfrastructureError
 from support.m6_fixtures import build_m6_test_catalog, build_single_op_graph, build_tier2_manifest
@@ -88,6 +89,10 @@ async def test_production_remote_dispatcher_re09_framed_stdin_token_closure_and_
             redis_url=SecretStr(REDIS_URI),
             credential_encryption_key=SecretStr(Fernet.generate_key().decode()),
             attempt_token_signing_key=SecretStr("m6-dispatcher-signing-key-32byte!"),
+            execution_profiles={
+                "trusted-worker": ThreadRunnerConfig(),
+                "process-worker": ProcessRunnerConfig(),
+            },
         )
         async with compose_platform(settings) as services:
             assert services.program_publisher is not None
@@ -96,13 +101,12 @@ async def test_production_remote_dispatcher_re09_framed_stdin_token_closure_and_
             assert services.budget_ledger is not None
             assert services.attempt_gateway is not None
 
-            # Publish a built-in Tier-1 op (human_review.request@1 is Mediation.FULL, PURE).
             draft = await services.program_publisher.create_draft(
                 "user:alice",
                 name="remote-dispatch-prog",
                 coordinator_key="lumora.graph@1",
                 config=build_single_op_graph(
-                    "web.fetch@1", {}, placement_profile="sandboxed"
+                    "web.fetch@1", {}, placement_profile="process-worker"
                 ),
             )
             rev = await services.program_publisher.publish(draft.program_id, "user:alice")
@@ -136,7 +140,7 @@ async def test_production_remote_dispatcher_re09_framed_stdin_token_closure_and_
                     principal_id="user:alice",
                     program_id=rev.program_id,
                     program_revision=rev.revision,
-                    placement=ExecutionPlacement.SANDBOXED,
+                    placement=ExecutionPlacement.TRUSTED,
                     remote_execution=True,
                     budget_spec=ExecutionBudgetSpec(max_cost_microusd=50_000, max_wall_seconds=60),
                 )
@@ -188,6 +192,10 @@ async def test_envelope_provider_parallel_origins_collision_rejection_and_lumora
         authentication=AuthenticationKind.DEVELOPMENT,
         development_user="alice",
         attempt_token_signing_key=SecretStr("m6-origin-test-signing-key-32byt!"),
+        execution_profiles={
+            "trusted-worker": ThreadRunnerConfig(),
+            "k8s-sandbox": K8sRunnerConfig(image="lumora-receiver:v4-m8"),
+        },
     )
     async with compose_platform(settings) as services:
         assert services.program_publisher is not None
@@ -312,6 +320,10 @@ async def test_receiver_pre_exec_auth_monotonic_deadline_cancel_and_tier2_sandbo
         authentication=AuthenticationKind.DEVELOPMENT,
         development_user="alice",
         attempt_token_signing_key=SecretStr("m6-tier2-sandbox-signing-key-32b!"),
+        execution_profiles={
+            "trusted-worker": ThreadRunnerConfig(),
+            "k8s-sandbox": K8sRunnerConfig(image="lumora-receiver:v4-m8"),
+        },
     )
     async with compose_platform(settings) as services:
         assert services.program_publisher is not None
@@ -467,6 +479,10 @@ async def test_dispatcher_pre_dispatch_releases_budget_and_denies_on_unsafe_appr
         authentication=AuthenticationKind.DEVELOPMENT,
         development_user="alice",
         attempt_token_signing_key=SecretStr("m6-predispatch-signing-key-32byt!"),
+        execution_profiles={
+            "trusted-worker": ThreadRunnerConfig(),
+            "k8s-sandbox": K8sRunnerConfig(image="lumora-receiver:v4-m8"),
+        },
     )
     async with compose_platform(settings) as services:
         assert services.program_publisher is not None

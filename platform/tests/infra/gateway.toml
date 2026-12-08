@@ -18,7 +18,7 @@ gateway_id = "lumora-e2e"
 ttl_secs = 0
 
 [openshell.drivers.docker]
-default_image = "lumora-sandbox:rename-20261110"
+default_image = "lumora-sandbox:v4-m8"
 supervisor_image = "ghcr.io/nvidia/openshell/supervisor:0.0.103"
 image_pull_policy = "IfNotPresent"
 sandbox_namespace = "lumora-e2e"

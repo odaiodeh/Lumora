@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from lumora.programs.errors import GraphValidationError, IrreducibleLoopError
 from lumora.programs.graph.models import CallStep, GraphConfig, GraphRoute, MatchRoute, RuleRoute
+from lumora.sdk import OperationBinding, ProgramBinding
 
 _SYNTHETIC_ENTRY = "__entry__"
 
@@ -194,7 +195,21 @@ def _validate_step_expressions(
     step_uids: set[str],
     channel_names: set[str],
 ) -> None:
+    declared_envs = set(cfg.environments)
     for step in cfg.steps:
+        if isinstance(step.binding, OperationBinding) and step.binding.environment is not None:
+            if step.binding.environment not in declared_envs:
+                raise GraphValidationError(
+                    f"Step {step.uid!r} targets undeclared environment "
+                    f"{step.binding.environment!r}"
+                )
+        if isinstance(step.binding, ProgramBinding) and step.binding.environment_imports:
+            for child_env, parent_env in step.binding.environment_imports.items():
+                if parent_env not in declared_envs:
+                    raise GraphValidationError(
+                        f"Step {step.uid!r} imports undeclared parent environment "
+                        f"{parent_env!r} as {child_env!r}"
+                    )
         for expr in step.input_mapping.values():
             _validate_scope_expr(expr, step_uids=step_uids, channel_names=channel_names)
         for write in step.channel_writes:

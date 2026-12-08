@@ -29,6 +29,13 @@ from lumora.programs import (
     StateChannel,
     validate_graph,
 )
+from lumora.programs.blobs import (
+    InMemoryBlobStore,
+    hydrate_json_refs,
+    project_json_blob,
+    spill_json_if_large,
+)
+from lumora.programs.errors import ProgramExecutionError
 from lumora.programs.graph.state import GraphState
 from lumora.resources.store import InMemoryResourceStore
 from lumora.sdk import (
@@ -307,3 +314,87 @@ async def test_parallel_frontier_cancels_surviving_sibling_on_failure():
         await rt.execute_coordinator("lumora.graph@1", par_cfg, {})
     await asyncio.sleep(0.05)
     assert sibling_finished is False
+
+
+@pytest.mark.asyncio
+async def test_claim_check_ownership_scoping_and_nested_hydration_projection(tmp_path: Path):
+    """Scoped Claim-Check denies cross-execution reads and recursively hydrates/projects refs."""
+    for store in (InMemoryBlobStore(), FileBlobStore(tmp_path / "blobs")):
+        inner_ref = await spill_json_if_large(
+            {"secret_field": "owned-by-a", "pad": "x" * 128},
+            store,
+            threshold_bytes=16,
+            scope_id="root-exec-a",
+        )
+        assert isinstance(inner_ref, dict) and inner_ref["kind"] == "blob_artifact_ref"
+        outer_ref = await spill_json_if_large(
+            {"nested": inner_ref, "tag": "outer"},
+            store,
+            threshold_bytes=16,
+            scope_id="root-exec-a",
+        )
+        assert isinstance(outer_ref, dict) and outer_ref["kind"] == "blob_artifact_ref"
+
+        # Cross-execution scope cannot read or project blobs owned by root-exec-a.
+        with pytest.raises(ProgramExecutionError):
+            await hydrate_json_refs(outer_ref, store, scope_id="root-exec-b")
+        with pytest.raises(ProgramExecutionError):
+            await project_json_blob(
+                store,
+                ref=str(outer_ref["ref"]),
+                sha256=str(outer_ref["sha256"]),
+                path=("nested", "secret_field"),
+                threshold_bytes=16,
+                scope_id="root-exec-b",
+            )
+
+        # Same-scope recursive hydration dereferences BOTH outer and inner refs.
+        hydrated = await hydrate_json_refs(outer_ref, store, scope_id="root-exec-a")
+        assert isinstance(hydrated, dict)
+        assert hydrated["tag"] == "outer"
+        assert isinstance(hydrated["nested"], dict)
+        assert hydrated["nested"]["secret_field"] == "owned-by-a"
+
+        # Same-scope projection walks through nested BlobArtifactRefs transparently.
+        projected = await project_json_blob(
+            store,
+            ref=str(outer_ref["ref"]),
+            sha256=str(outer_ref["sha256"]),
+            path=("nested", "secret_field"),
+            threshold_bytes=16,
+            scope_id="root-exec-a",
+        )
+        assert projected == "owned-by-a"
+
+        # GraphState resolves dotted `input.*` paths through BlobArtifactRef inputs.
+        class _ProjRuntime:
+            deferred_blob_hydration = True
+
+            def __init__(self, target_store: Any) -> None:
+                self._store = target_store
+
+            async def load_blob(self, ref: str) -> bytes:
+                return await self._store.get(ref, scope_id="root-exec-a")
+
+            async def project_blob(
+                self, *, ref: str, sha256: str, path: tuple[str, ...], threshold_bytes: int
+            ) -> Any:
+                return await project_json_blob(
+                    self._store,
+                    ref=ref,
+                    sha256=sha256,
+                    path=path,
+                    threshold_bytes=threshold_bytes,
+                    scope_id="root-exec-a",
+                )
+
+        gs = GraphState(
+            input_data={"payload": outer_ref},
+            channels=(),
+            inline_threshold_bytes=16,
+        )
+        resolved = await gs.resolve_expr(
+            "input.payload.nested.secret_field",
+            runtime=_ProjRuntime(store),  # type: ignore[arg-type]
+        )
+        assert resolved == "owned-by-a"

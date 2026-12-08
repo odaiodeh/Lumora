@@ -8,7 +8,8 @@ RUN if ! command -v git >/dev/null; then \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 
-# Named build contexts copy only application/runtime source, never local credentials.
+# Zero-Vault Receiver (ADR-0002 S-05):
+# Copies ONLY runtime/application source; installs zero pymongo/redis drivers and zero secrets.
 COPY --from=run_engine /pyproject.toml /opt/run-engine/pyproject.toml
 COPY --from=run_engine /README.md /opt/run-engine/README.md
 COPY --from=run_engine /src/ /opt/run-engine/src/
@@ -16,10 +17,10 @@ COPY --from=lumora /packages/service-support/pyproject.toml /opt/service-support
 COPY --from=lumora /packages/service-support/src/ /opt/service-support/src/
 COPY --from=lumora /platform/pyproject.toml /opt/lumora/pyproject.toml
 COPY --from=lumora /platform/src/ /opt/lumora/src/
-RUN pip install --no-cache-dir /opt/run-engine /opt/service-support "/opt/lumora[api,credentials,blueprints,telemetry]"
+RUN pip install --no-cache-dir /opt/run-engine /opt/service-support "/opt/lumora[receiver,telemetry]"
 
 COPY --from=lumora /platform/tests/support/ /opt/test-fixtures/support/
-RUN python -c "from pathlib import Path; Path('/opt/lumora-e2e-receiver').write_text('lumora-platform-e2e-v1')"
+RUN python -c "from pathlib import Path; Path('/opt/lumora-e2e-receiver').write_text('lumora-platform-e2e-v4')"
 ENV PYTHONPATH=/opt/test-fixtures
 
 ARG RECEIVER_USER=1000:1000

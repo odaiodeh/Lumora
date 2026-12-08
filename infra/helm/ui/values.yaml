@@ -53,20 +53,16 @@ securityContext: {}
 # This is for setting up a service more information can be found here: https://kubernetes.io/docs/concepts/services-networking/service/
 service:
   portList:
-  - name: ui-https
-    port: 8443
   - name: ui
     port: 8080
   - name: platform
     port: 8003
   type: ClusterIP
-  # This sets the ports more information can be found here: https://kubernetes.io/docs/concepts/services-networking/service/#field-spec-ports
-
-debug: false
-command: ["/bin/sh", "-c", "sleep infinity"]
 
 env:
-  NGINX_PORT: "8443"
+  NGINX_PORT: "8080"
+  PLATFORM_IP: "lumora-platform-be"
+  PLATFORM_PORT: "8003"
 
 
 globalConfigMapNames:
@@ -106,14 +102,14 @@ resources: #{}
 livenessProbe:
   httpGet:
     path: /
-    port: 8443
-    scheme: HTTPS
+    port: 8080
+    scheme: HTTP
   periodSeconds: 60
 readinessProbe:
   httpGet:
     path: /
-    port: 8443
-    scheme: HTTPS
+    port: 8080
+    scheme: HTTP
   periodSeconds: 60
 
 # This section is for setting up autoscaling more information can be found here: https://kubernetes.io/docs/concepts/workloads/autoscaling/

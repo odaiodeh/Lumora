@@ -3,6 +3,7 @@ import {
   GRAPH_COORDINATOR_KEY,
   type CallStep,
   type CallableDescriptor,
+  type ExecutionProfileSummary,
   type GraphDraft,
   type ProgramDraft,
 } from "../../contracts";
@@ -10,6 +11,7 @@ import { parseGraphConfigStrict, type StudioEdgeData } from "../../domain";
 import { SchemaConfigForm } from "../shared/SchemaConfigForm";
 import { EdgeRouteInspector } from "./EdgeRouteInspector";
 import { GraphCanvasStage } from "./GraphCanvasStage";
+import { ProgramEnvironmentsPanel } from "./ProgramEnvironmentsPanel";
 import { StepInspector } from "./StepInspector";
 import type { StudioMode } from "./StudioToolbar";
 import type { LiveExecutionState } from "./useLiveExecution";
@@ -241,13 +243,16 @@ interface StudioInspectorAsideProps {
   graph: GraphDraft;
   selectedStep: CallStep | null;
   selectedEdge: StudioEdgeData | null;
+  showEnvironments: boolean;
   callables: CallableDescriptor[];
   programs: ProgramDraft[];
+  executionProfiles: ExecutionProfileSummary[];
   mode: StudioMode;
   live: LiveExecutionState;
   onChangeGraph: (next: GraphDraft) => void;
   onClearStep: () => void;
   onClearEdge: () => void;
+  onCloseEnvironments: () => void;
   onResolveApproval: (
     approvalId: string,
     tokenId: string,
@@ -261,13 +266,16 @@ export function StudioInspectorAside({
   graph,
   selectedStep,
   selectedEdge,
+  showEnvironments,
   callables,
   programs,
+  executionProfiles,
   mode,
   live,
   onChangeGraph,
   onClearStep,
   onClearEdge,
+  onCloseEnvironments,
   onResolveApproval,
   onAdoptChildRevision,
 }: StudioInspectorAsideProps) {
@@ -282,6 +290,7 @@ export function StudioInspectorAside({
           step={selectedStep}
           callables={callables}
           programs={programs}
+          executionProfiles={executionProfiles}
           mode={mode}
           stepOccurrences={(live.streamSnapshot?.occurrences ?? []).filter((o) =>
             o.occurrence_key.startsWith(`${selectedStep.uid}#`),
@@ -301,6 +310,14 @@ export function StudioInspectorAside({
           readOnly={mode === "live"}
           onChangeGraph={mode === "live" ? () => {} : onChangeGraph}
           onClose={onClearEdge}
+        />
+      ) : showEnvironments ? (
+        <ProgramEnvironmentsPanel
+          graph={graph}
+          profiles={executionProfiles}
+          readOnly={mode === "live"}
+          onChangeGraph={mode === "live" ? () => {} : onChangeGraph}
+          onClose={onCloseEnvironments}
         />
       ) : null}
     </aside>

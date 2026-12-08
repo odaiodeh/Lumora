@@ -68,7 +68,7 @@ class PlatformSettings(WorkflowAccessSettings):
         env_prefix="LUMORA_", extra="ignore", populate_by_name=True, hide_input_in_errors=True
     )
     host: HostSettings = Field(
-        default_factory=lambda: TemporalHostConfig(task_queue="lumora-programs-v2")
+        default_factory=lambda: TemporalHostConfig(task_queue="lumora-programs-v4")
     )
     storage: StorageKind = StorageKind.MONGO
     authentication: AuthenticationKind = AuthenticationKind.SESSION
@@ -85,6 +85,7 @@ class PlatformSettings(WorkflowAccessSettings):
     execution_policy_files: dict[str, Path] = Field(default_factory=dict)
     default_execution_profile: str = "trusted-worker"
     profile_access: ProfileAccessPolicy | None = None
+    environment_store_path: Path | None = None
     application_modules: tuple[str, ...] = ()
     receiver_module: str = ""
     reconcile_interval: float = Field(default=2, ge=0.05)

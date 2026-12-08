@@ -6,6 +6,7 @@ import type {
   CallableDescriptor,
   EffectiveShape,
   ExecutionApproval,
+  ExecutionProfileSummary,
   GraphDraft,
   JsonObject,
   ProgramDraft,
@@ -16,12 +17,14 @@ import { EffectsBadge, MediationBadge } from "../shared/badges";
 import { useControlPlane } from "../shared/ControlPlaneContext";
 import { SchemaConfigForm } from "../shared/SchemaConfigForm";
 import { LiveStepPanel } from "./LiveStepPanel";
+import { StepEnvironmentSection } from "./StepEnvironmentSection";
 
 interface StepInspectorProps {
   graph: GraphDraft;
   step: CallStep;
   callables: CallableDescriptor[];
   programs: ProgramDraft[];
+  executionProfiles: ExecutionProfileSummary[];
   mode: "design" | "json" | "live";
   stepOccurrences: StepOccurrence[];
   stepApprovals: ExecutionApproval[];
@@ -44,6 +47,7 @@ export function StepInspector({
   step,
   callables,
   programs,
+  executionProfiles,
   mode,
   stepOccurrences,
   stepApprovals,
@@ -223,6 +227,15 @@ export function StepInspector({
           </select>
         )}
       </div>
+
+      <StepEnvironmentSection
+        graph={graph}
+        step={step}
+        profiles={executionProfiles}
+        opMediation={opDesc?.kind === "operation" ? opDesc.mediation : undefined}
+        readOnly={readOnly}
+        onChangeGraph={onChangeGraph}
+      />
 
       {newerChildRev !== null && pinnedProgramId && (
         <div className="flex items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs">

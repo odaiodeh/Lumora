@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import SecretStr
 from pymongo import AsyncMongoClient
 from runengine.adapters.coordination.config import LocalHostConfig
+from runengine.invocation.config import K8sRunnerConfig, ThreadRunnerConfig
 from support.m6_fixtures import (
     build_m6_test_catalog,
     build_single_op_graph,
@@ -82,6 +83,10 @@ async def test_compose_platform_enforces_admission_policy_via_http_publish_and_a
         redis_url=SecretStr(REDIS_URI),
         credential_encryption_key=SecretStr(Fernet.generate_key().decode()),
         attempt_token_signing_key=SecretStr("m6-policy-test-signing-key-32byte!"),
+        execution_profiles={
+            "trusted-worker": ThreadRunnerConfig(),
+            "k8s-sandbox": K8sRunnerConfig(image="lumora-receiver:v4-m8"),
+        },
     )
     try:
         async with compose_platform(settings) as services:

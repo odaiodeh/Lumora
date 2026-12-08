@@ -19,7 +19,7 @@ async def api_process(
     log: Path,
     *,
     factory: str = "lumora.bootstrap.asgi:create_app",
-    health_path: str = "/api/health/health",
+    health_path: str = "/api/health",
     environment: Callable[[str], Mapping[str, str]] | None = None,
     listener: socket.socket | None = None,
 ) -> AsyncIterator[httpx.AsyncClient]:

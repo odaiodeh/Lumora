@@ -1,4 +1,4 @@
-"""Own one test namespace without mutating the global Kubernetes context."""
+"""Own one isolated Zero-Vault Kubernetes test namespace without mutating global kubeconfig."""
 
 import asyncio
 import os
@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from kubernetes import client, config
-from runengine.invocation.config import K8sRunnerConfig, SecretMount
+from runengine.invocation.config import K8sRunnerConfig
 
 from lumora.async_work import await_owned
 from support.deployment_backend import DeploymentBackend, NetworkEndpoint, ReceiverEvidence
@@ -51,12 +51,13 @@ async def backend() -> AsyncIterator[DeploymentBackend]:
                         if not statuses or not statuses[0].image_id:
                             continue
                         container = pod.spec.containers[0]
+                        sec = container.security_context
                         return ReceiverEvidence(
                             namespace=namespace,
                             pod=pod.metadata.name,
                             image=container.image,
                             image_id=statuses[0].image_id,
-                            non_root=bool(container.security_context.run_as_non_root),
+                            non_root=bool(sec and sec.run_as_non_root),
                             host_access=bool(
                                 pod.spec.host_network
                                 or pod.spec.host_pid
@@ -66,6 +67,7 @@ async def backend() -> AsyncIterator[DeploymentBackend]:
                             mounted_secrets=any(
                                 v.secret or v.projected for v in pod.spec.volumes or []
                             ),
+                            automount_sa_token=bool(pod.spec.automount_service_account_token),
                             environment_names=frozenset(v.name for v in container.env or []),
                         )
                     await asyncio.sleep(0.05)
@@ -87,32 +89,15 @@ async def backend() -> AsyncIterator[DeploymentBackend]:
             kubeconfig_context=context,
             timeout=90,
             labels={"lumora-e2e-owner": namespace},
-            env={"LUMORA_INTERACTIONS": "disabled", "LUMORA_TEST_NAMESPACE": namespace},
+            env={"LUMORA_TEST_NAMESPACE": namespace},
         )
 
         @asynccontextmanager
         async def configured(
-            values: dict[str, str], endpoints: tuple[NetworkEndpoint, ...]
+            endpoints: tuple[NetworkEndpoint, ...],
         ) -> AsyncIterator[K8sRunnerConfig]:
-            # This isolated kind namespace has no egress-denying NetworkPolicy.
-            name, directory = "receiver-settings", "/var/run/lumora-settings"
-            await asyncio.to_thread(
-                core.create_namespaced_secret,
-                namespace,
-                client.V1Secret(
-                    metadata=client.V1ObjectMeta(name=name),
-                    string_data=values,
-                ),
-            )
-            try:
-                yield target.model_copy(
-                    update={
-                        "secret_mounts": [SecretMount(secret_name=name, mount_path=directory)],
-                        "env": {**(target.env or {}), "LUMORA_SECRETS_DIR": directory},
-                    }
-                )
-            finally:
-                await await_owned(asyncio.to_thread(core.delete_namespaced_secret, name, namespace))
+            del endpoints
+            yield target
 
         yield DeploymentBackend(
             "k8s",

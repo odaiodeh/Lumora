@@ -17,6 +17,7 @@ from lumora.executions.gateway import AttemptGateway
 from lumora.executions.gateway.adapters import ArtifactWorkflowCredentialAdapter
 from lumora.executions.gateway.adapters.dispatcher import ZeroVaultExecutionDispatcher
 from lumora.executions.gateway.adapters.run_engine_envelope import LumoraAttemptEnvelopeProvider
+from lumora.executions.profiles import ExecutionProfileCatalog
 from lumora.policy import AdmissionPolicy
 from lumora.programs.occurrences import ExecutionEventPage, OccurrenceCursorPage
 from lumora.programs.revisions.publisher import ProgramPublishService
@@ -73,6 +74,7 @@ class HttpServices:
     attempt_gateway: AttemptGateway | None = None
     envelope_provider: LumoraAttemptEnvelopeProvider | None = None
     remote_dispatcher: ZeroVaultExecutionDispatcher | None = None
+    execution_profiles: ExecutionProfileCatalog | None = None
     host_ports: Mapping[str, object] | None = None
     share_notifications: ShareNotifications | None = None
     artifacts: ArtifactService | None = None

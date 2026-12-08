@@ -24,6 +24,7 @@ from lumora.api.dependencies import (
     OccurrenceLookup,
     ServicesFactory,
 )
+from lumora.api.execution_profiles import router as execution_profiles_router
 from lumora.api.programs import occurrences_router
 from lumora.api.programs import router as programs_router
 from lumora.api.reporting import router as reporting_router
@@ -40,6 +41,7 @@ from lumora.connections import ConnectionService, CredentialBroker, OAuthAppRegi
 from lumora.executions.gateway import AttemptGateway
 from lumora.executions.gateway.adapters.dispatcher import ZeroVaultExecutionDispatcher
 from lumora.executions.gateway.adapters.run_engine_envelope import LumoraAttemptEnvelopeProvider
+from lumora.executions.profiles import ExecutionProfileCatalog
 from lumora.executions.ports import (
     ExecutionError,
     ExecutionLocationUnavailable,
@@ -105,6 +107,7 @@ def create_app(
     attempt_gateway: AttemptGateway | None = None,
     envelope_provider: LumoraAttemptEnvelopeProvider | None = None,
     remote_dispatcher: ZeroVaultExecutionDispatcher | None = None,
+    execution_profiles: ExecutionProfileCatalog | None = None,
     host_ports: Mapping[str, object] | None = None,
     artifacts=None,
     artifact_access=None,
@@ -143,6 +146,7 @@ def create_app(
             attempt_gateway,
             envelope_provider,
             remote_dispatcher,
+            execution_profiles,
             host_ports,
             artifacts,
             artifact_access,
@@ -197,6 +201,7 @@ def create_app(
             attempt_gateway=attempt_gateway,
             envelope_provider=envelope_provider,
             remote_dispatcher=remote_dispatcher,
+            execution_profiles=execution_profiles,
             host_ports=host_ports,
             artifacts=artifacts,
             artifact_access=artifact_access,
@@ -217,6 +222,7 @@ def create_app(
     app.include_router(admissions_router)
     app.include_router(budgets_router)
     app.include_router(subscriptions_router)
+    app.include_router(execution_profiles_router)
     app.include_router(attempt_gateway_router)
     app.include_router(artifacts_router)
     app.include_router(artifact_access_router)
@@ -227,6 +233,11 @@ def create_app(
     app.include_router(reporting_router)
     app.include_router(shares_router)
     app.include_router(administration_router)
+
+    @app.get("/api/health", tags=["health"])
+    async def health() -> dict[str, str]:
+        return {"status": "ok", "version": "4.0.0"}
+
     _register_exception_handlers(app)
     return app
 

@@ -294,4 +294,25 @@ export class InMemoryControlPlaneClient implements P.ControlPlanePort {
   deleteSubscription = (id: string) => this.runtime.deleteSubscription(id);
   dispatchSubscription = (id: string, cmd: P.DispatchSubscriptionCommand) =>
     this.runtime.dispatchSubscription(id, cmd);
+  listExecutionProfiles = async (): Promise<C.ExecutionProfileList> => ({
+    default_profile: "k8s-sandbox",
+    profiles: [
+      {
+        name: "k8s-sandbox",
+        runner_type: "k8s",
+        placement: "sandboxed",
+        is_default: true,
+        supports_retained_environments: true,
+        description: "Kubernetes sandboxed runner",
+      },
+      {
+        name: "trusted-worker",
+        runner_type: "thread",
+        placement: "trusted",
+        is_default: false,
+        supports_retained_environments: false,
+        description: "In-process trusted worker",
+      },
+    ],
+  });
 }

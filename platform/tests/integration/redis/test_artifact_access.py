@@ -40,7 +40,7 @@ async def test_native_cookie_issued_artifact_credential_cannot_access_other_api_
                     await http.get("/api/artifact-access/self", headers=worker)
                 ).status_code == 200
                 assert (
-                    await http.get("/api/catalog/execution-profiles", headers=worker)
+                    await http.get("/api/execution-profiles", headers=worker)
                 ).status_code == 401
                 assert (
                     await http.post("/api/artifact-access", json=request, headers=worker)

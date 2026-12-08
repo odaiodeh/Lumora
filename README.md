@@ -11,9 +11,9 @@ bounded **Operations** perform recorded work, and durable **Programs** (visual
 `lumora.graph@1` or installed Python coordinators) orchestrate both through one
 shared runtime, policy, and observation model.
 
-> **Architecture Constitution:** Lumora is migrating in-place (`M0 -> M8`) to
-> the frozen **v4-Final** architecture. Start with
-> [docs/architecture/adr/README.md](docs/architecture/adr/README.md),
+> **Architecture Constitution:** Lumora **v4-Final** (`M0 -> M8`) is complete on
+> `main` (`v4_ratchet_baseline.json == {}`, `LEGACY_DSM_ALLOWLIST == 0`). Start
+> with [docs/architecture/adr/README.md](docs/architecture/adr/README.md),
 > [docs/status.md](docs/status.md), and [docs/plan.md](docs/plan.md).
 
 ## Canonical Public Model (v4-Final)
@@ -28,8 +28,9 @@ shared runtime, policy, and observation model.
   implementing `>= 1` Contracts via `Ref[Port]` + host ports (fail-closed
   `Effects.UNSAFE`, `Mediation.NONE`).
 - **Program (`@coordinator_type`):** Durable workflow (`lumora.graph@1` or
-  installed Python) implementing 1 Contract and composing via `Slot[Contract]` /
-  `ProgramSlot[Contract]` on a unified `ProgramRuntime`.
+  installed Python) implementing 1 Contract, declaring named owned/imported
+  environments, and composing via `Slot[Contract]` / `ProgramSlot[Contract]` on
+  a unified `ProgramRuntime`.
 - **Platform Records:** Immutable `RevisionManifest` lockfiles, `AdmissionRecord`
   (pinned OAuth grants + micro-USD `ExecutionBudget`), and `Subscription`
   triggers (`cron`, `webhook`, `stream`).
@@ -40,7 +41,7 @@ shared runtime, policy, and observation model.
   ┌──────────────────────────────────────────────────────────────────────┐
   │                       LUMORA 1:1 PRODUCT UI                          │
   │  Library: Programs │ Operations │ Resources │ My Connections         │
-  │  Runtime: Executions Workbench  │ Reviews   │ Triggers               │
+  │  Runtime: Studio (Design/JSON/Live Run) │ Action Inbox │ Triggers    │
   └──────────────────────────────────┬───────────────────────────────────┘
                                      │ HTTP / SSE
                                      ▼
@@ -73,7 +74,7 @@ invocation dispatch, and physical environment lifecycles.
 | Directory | Responsibility |
 | --- | --- |
 | `platform/` | Hexagonal core (`lumora`), pure plugin SDK (`lumora.sdk`), capability plugins (`plugins`), API, workers, tests |
-| `ui/` | React Flow authoring canvas, 4-tab library, execution workbench, shared API clients |
+| `ui/` | 6-layer DSM React Flow Developer Cockpit Studio, 4-tab Library, Action Inbox, Triggers, shared API clients |
 | `identity/` | Authentication, users, teams, and directory integration |
 | `packages/service-support/` | Shared infrastructure utilities (`global_utils`) |
 | `infra/` | Deployment charts (dedicated test infra lives in `platform/tests/infra/`) |
@@ -83,9 +84,9 @@ invocation dispatch, and physical environment lifecycles.
 ## Start and Develop
 
 - [Frozen ADRs (`ADR-0001..0003`)](docs/architecture/adr/README.md)
-- [Architecture overview & Current vs. Target map](docs/architecture/README.md)
-- [Current status](docs/status.md) and [active migration plan (`M0 -> M8`)](docs/plan.md)
-- [Implemented v3 contracts & development guide](docs/program-platform-development.md)
+- [Architecture overview](docs/architecture/README.md)
+- [Current status](docs/status.md) and [release plan (`M0 -> M8`)](docs/plan.md)
+- [v4-Final development & operations guide](docs/program-platform-development.md)
 - [Platform setup](platform/README.md) and [UI setup](ui/README.md)
 - [Run Engine integration seams](integrations/README.md)
 - [Verification evidence index](docs/evidence/README.md)

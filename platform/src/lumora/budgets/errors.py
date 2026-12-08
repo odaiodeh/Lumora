@@ -50,6 +50,18 @@ class BudgetExceededError(BudgetError):
             )
         )
 
+    @property
+    def details(self) -> dict[str, int | str]:
+        """Portable structured details preserved by Run Engine FailureDescriptor."""
+        return {
+            "scope_id": self.scope_id,
+            "dimension": self.dimension.value,
+            "exhaustion_mode": self.exhaustion_mode.value,
+            "requested": self.requested,
+            "remaining": self.remaining,
+            "message": str(self),
+        }
+
 
 class BudgetConflictError(BudgetError):
     """Raised when an idempotent ledger key or scope is reused with conflicting parameters."""

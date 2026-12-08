@@ -48,6 +48,13 @@ from lumora.sdk.contracts import (
     is_contract,
 )
 from lumora.sdk.effects import DispatchPhase, Effects, ExecutionFailure, FailureKind, Mediation
+from lumora.sdk.environments import (
+    ImportedEnvironmentSpec,
+    NamedEnvironmentKind,
+    NamedEnvironmentSpec,
+    OwnedEnvironmentSpec,
+    validate_environment_name,
+)
 from lumora.sdk.keys import (
     SdkModel,
     parse_versioned_key,
@@ -165,6 +172,12 @@ __all__ = [
     "ExecutionFailure",
     "FailureKind",
     "Mediation",
+    # Named environments
+    "ImportedEnvironmentSpec",
+    "NamedEnvironmentKind",
+    "NamedEnvironmentSpec",
+    "OwnedEnvironmentSpec",
+    "validate_environment_name",
     # Keys & base model
     "SdkModel",
     "parse_versioned_key",

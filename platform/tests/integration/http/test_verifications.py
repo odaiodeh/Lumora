@@ -23,7 +23,7 @@ from lumora.services.verification.service import VerificationService
 
 
 async def test_exact_subject_and_verifier_roles_survive_api_reconstruction(
-    platform, mongo_database
+    mongo_database,
 ):
     owner, clock = Identity.user("owner"), VerificationClock()
     credential = "test-verifier-credential-" + "x" * 32
@@ -44,9 +44,7 @@ async def test_exact_subject_and_verifier_roles_survive_api_reconstruction(
     policies = {"release@1": verification_policy(owner)}
     service = VerificationService(repository, policies, clock=clock)
     app = create_app(
-        platform.programs,
-        platform.executions,
-        human,
+        authenticate=human,
         verifications=service,
         authenticate_verifier=auth,
     )
@@ -117,9 +115,7 @@ async def test_exact_subject_and_verifier_roles_survive_api_reconstruction(
 
     restored = MongoVerificationRepository(mongo_database)
     app = create_app(
-        platform.programs,
-        platform.executions,
-        human,
+        authenticate=human,
         verifications=VerificationService(restored, {}, clock=clock),
         authenticate_verifier=auth,
     )

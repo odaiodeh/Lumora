@@ -225,6 +225,7 @@ def build_policy_digest(
                 "mediation": op.mediation.value,
                 "effects": op.effects.value,
                 "placement_profile": op.placement_profile,
+                "environment": op.environment,
             }
             for op in operations
         ],

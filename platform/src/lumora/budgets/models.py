@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Sequence
 from enum import StrEnum
 from typing import Annotated
 
@@ -193,3 +194,32 @@ class LedgerEntry(SdkModel):
     topups: dict[str, TopUpRecord] = Field(default_factory=dict)
     receipt: SettlementReceipt | None = None
     receipts: tuple[SettlementReceipt, ...] = ()
+
+
+def compute_default_budget_estimates(
+    snapshots: Sequence[BudgetScopeSnapshot],
+    scope_ids: Sequence[str],
+    *,
+    override_microusd: int | None = None,
+    override_tokens: int | None = None,
+    default_cost: int = 1000,
+    default_tokens: int = 1,
+) -> tuple[int, int]:
+    """Compute conservative default cost and token estimates across active budget scopes."""
+    if override_microusd is not None and override_tokens is not None:
+        return (max(0, override_microusd), max(0, override_tokens))
+    chain_ids = set(scope_ids)
+    active = [s for s in snapshots if s.scope.scope_id in chain_ids]
+    cost_caps = [s.scope.max_cost_microusd for s in active if s.scope.max_cost_microusd is not None]
+    token_caps = [s.scope.max_tokens for s in active if s.scope.max_tokens is not None]
+    est_cost = (
+        max(0, override_microusd)
+        if override_microusd is not None
+        else (max(1, min(default_cost, min(cost_caps))) if cost_caps else 0)
+    )
+    est_tokens = (
+        max(0, override_tokens)
+        if override_tokens is not None
+        else (max(1, min(default_tokens, min(token_caps))) if token_caps else 0)
+    )
+    return (est_cost, est_tokens)

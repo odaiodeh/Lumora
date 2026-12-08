@@ -39,6 +39,7 @@ from lumora.connections.errors import RemoteConnectionPolicyDeniedError
 from lumora.connections.service import ConnectionService
 from lumora.executions.budgets import WorkBudgetRepository
 from lumora.operations.taint import TaintRedactor
+from lumora.programs.revisions.environments import ProfileCatalogPort
 from lumora.programs.store import ProgramStore
 from lumora.resources.store import ResourceStore
 
@@ -64,6 +65,7 @@ class AdmitExecution:
         authorizer: ProgramExecutionAuthorizer | None = None,
         observer_authorizer: ExecutionObserverAuthorizer | None = None,
         policy_hook: AdmissionPolicyHook | None = None,
+        profile_catalog: ProfileCatalogPort | None = None,
         allow_remote_connections: bool = False,
         clock_ms: Callable[[], int] | None = None,
     ) -> None:
@@ -82,6 +84,7 @@ class AdmitExecution:
             else (authorizer if isinstance(authorizer, ExecutionObserverAuthorizer) else None)
         )
         self._policy_hook = policy_hook
+        self._profile_catalog = profile_catalog
         self._allow_remote_connections = allow_remote_connections
         self._clock_ms = clock_ms or _default_clock_ms
 
@@ -110,12 +113,14 @@ class AdmitExecution:
             program_store=self._programs,
             resource_store=self._resources,
             authorizer=self._authorizer,
+            profile_catalog=self._profile_catalog,
         )
         policy_snapshot_digest: str | None = None
         if self._policy_hook is not None:
             self._policy_hook.check_admission(
                 request=request, manifest=closure.manifest,
                 operations=closure.all_operations, resources=closure.all_resources,
+                operation_placements=closure.operation_placements,
             )
             policy_snapshot_digest = self._policy_hook.policy_snapshot_digest()
         grants = await resolve_and_pin_grants(

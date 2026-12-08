@@ -1,7 +1,6 @@
-"""Own a unique sandbox workspace while using certificate-authenticated SDK clients."""
+"""Own one isolated Zero-Vault OpenShell workspace using mTLS certificate-authenticated clients."""
 
 import asyncio
-import json
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -9,24 +8,51 @@ from pathlib import Path
 from uuid import uuid4
 
 from openshell import SandboxClient, TlsConfig, WorkspaceClient
-from openshell._proto import openshell_pb2
-from runengine.invocation.config import OpenShellRunnerConfig, OpenShellTLSConfig
+from runengine.invocation.config import (
+    LandlockCompatibility,
+    OpenShellFilesystemPolicy,
+    OpenShellLandlockPolicy,
+    OpenShellNetworkBinary,
+    OpenShellNetworkEndpoint,
+    OpenShellNetworkRule,
+    OpenShellPolicy,
+    OpenShellProcessPolicy,
+    OpenShellRunnerConfig,
+    OpenShellTLSConfig,
+)
 
 from lumora.async_work import await_owned
 from support.deployment_backend import DeploymentBackend, NetworkEndpoint
 
-WRITE_SETTINGS = """
-import json
-import sys
-from pathlib import Path
+DEFAULT_OPENSHELL_PYTHON_BINARIES = (
+    "/sandbox/.venv/bin/python",
+    "/sandbox/.venv/bin/python3",
+    "/sandbox/.uv/python/cpython-3.14.3-linux-aarch64-gnu/bin/python3.14",
+    "/usr/local/bin/python3.14",
+)
 
-directory = Path('/sandbox/.lumora-receiver-settings')
-directory.mkdir(mode=0o700, exist_ok=True)
-for name, value in json.load(sys.stdin).items():
-    path = directory / name
-    path.write_text(value)
-    path.chmod(0o600)
-"""
+
+def build_openshell_policy(endpoints: tuple[NetworkEndpoint, ...] = ()) -> OpenShellPolicy:
+    """Build a Zero-Vault OpenShellPolicy allowing ONLY declared Control Plane endpoints."""
+    network_policies: dict[str, OpenShellNetworkRule] = {}
+    for index, endpoint in enumerate(endpoints):
+        binaries = endpoint.binaries or DEFAULT_OPENSHELL_PYTHON_BINARIES
+        network_policies[f"control_plane_{index}"] = OpenShellNetworkRule(
+            name=f"control-plane-{index}",
+            endpoints=[OpenShellNetworkEndpoint(host=endpoint.host, port=endpoint.port)],
+            binaries=[OpenShellNetworkBinary(path=path) for path in binaries],
+        )
+    return OpenShellPolicy(
+        version=1,
+        filesystem_policy=OpenShellFilesystemPolicy(
+            include_workdir=True,
+            read_only=["/usr", "/lib", "/proc", "/dev/urandom", "/app", "/etc", "/var/log", "/opt"],
+            read_write=["/sandbox", "/tmp", "/dev/null"],
+        ),
+        landlock=OpenShellLandlockPolicy(compatibility=LandlockCompatibility.BEST_EFFORT),
+        process=OpenShellProcessPolicy(run_as_user="sandbox", run_as_group="sandbox"),
+        network_policies=network_policies,
+    )
 
 
 @asynccontextmanager
@@ -36,7 +62,7 @@ async def backend() -> AsyncIterator[DeploymentBackend]:
         os.environ[name]
         for name in ("LUMORA_TEST_OPENSHELL_ENDPOINT", "LUMORA_TEST_OPENSHELL_IMAGE")
     )
-    workspace = "fw-" + uuid4().hex[:12]
+    workspace = "lumora-" + uuid4().hex[:12]
     paths = {
         "ca_path": str(pki / "ca.crt"),
         "cert_path": str(pki / "client.crt"),
@@ -58,88 +84,29 @@ async def backend() -> AsyncIterator[DeploymentBackend]:
                     await asyncio.sleep(0.2)
 
         environment = {
-            "LUMORA_INTERACTIONS": "disabled",
             "PATH": "/sandbox/.venv/bin:/usr/local/bin:/usr/bin:/bin",
             "PYTHONPATH": "/opt/test-fixtures",
         }
+        base_target = OpenShellRunnerConfig(
+            endpoint=endpoint,
+            image=image,
+            workspace=workspace,
+            tls=OpenShellTLSConfig(**paths),
+            timeout_seconds=90,
+            sandbox_ready_timeout=90,
+            env=environment,
+        )
 
         @asynccontextmanager
         async def configured(
-            values: dict[str, str], endpoints: tuple[NetworkEndpoint, ...]
+            endpoints: tuple[NetworkEndpoint, ...],
         ) -> AsyncIterator[OpenShellRunnerConfig]:
-            spec = openshell_pb2.SandboxSpec()
-            spec.template.image = image
-            # A supplied policy replaces the image policy, including filesystem/process setup.
-            spec.policy.version = 1
-            spec.policy.filesystem.include_workdir = True
-            spec.policy.filesystem.read_only.extend(
-                ["/usr", "/lib", "/proc", "/dev/urandom", "/app", "/etc", "/var/log", "/opt"]
-            )
-            spec.policy.filesystem.read_write.extend(["/sandbox", "/tmp", "/dev/null"])
-            spec.policy.landlock.compatibility = "best_effort"
-            spec.policy.process.run_as_user = spec.policy.process.run_as_group = "sandbox"
-            for index, service_endpoint in enumerate(endpoints):
-                network = spec.policy.network_policies[f"receiver_service_{index}"]
-                network.name = f"receiver-service-{index}"
-                network.endpoints.add(
-                    host=service_endpoint.host,
-                    port=service_endpoint.port,
-                )
-                for binary in service_endpoint.binaries or (
-                    "/sandbox/.venv/bin/python",
-                    "/sandbox/.venv/bin/python3",
-                    "/usr/local/bin/python3.14",
-                ):
-                    network.binaries.add(path=binary)
-            reference = await asyncio.to_thread(connection.create, workspace=workspace, spec=spec)
-            try:
-                ready = await asyncio.to_thread(
-                    connection.wait_ready, reference.name, workspace=workspace, timeout_seconds=90
-                )
-                installed = await asyncio.to_thread(
-                    connection.exec,
-                    ready.id,
-                    ["python", "-c", WRITE_SETTINGS],
-                    stdin=json.dumps(values).encode(),
-                    env=environment,
-                    timeout_seconds=30,
-                )
-                assert installed.exit_code == 0, "Receiver-local settings provisioning failed"
-                yield OpenShellRunnerConfig(
-                    endpoint=endpoint,
-                    sandbox_id=ready.id,
-                    workspace=workspace,
-                    tls=OpenShellTLSConfig(**paths),
-                    timeout_seconds=90,
-                    env={
-                        **environment,
-                        "LUMORA_SECRETS_DIR": "/sandbox/.lumora-receiver-settings",
-                    },
-                )
-            finally:
-                deleted = await await_owned(
-                    asyncio.to_thread(connection.delete, reference.name, workspace=workspace)
-                )
-                assert deleted, "Configured test sandbox was not deleted"
-                await assert_clean()
+            yield base_target.model_copy(update={"policy": build_openshell_policy(endpoints)})
 
-        yield DeploymentBackend(
-            "openshell",
-            OpenShellRunnerConfig(
-                endpoint=endpoint,
-                image=image,
-                workspace=workspace,
-                tls=OpenShellTLSConfig(**paths),
-                timeout_seconds=90,
-                sandbox_ready_timeout=90,
-                env=environment,
-            ),
-            assert_clean,
-            configured,
-        )
+        yield DeploymentBackend("openshell", base_target, assert_clean, configured)
     finally:
 
-        async def close():
+        async def close() -> None:
             try:
                 if created:
                     remaining = await asyncio.to_thread(connection.list, workspace=workspace)

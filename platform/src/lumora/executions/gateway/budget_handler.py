@@ -9,6 +9,7 @@ from lumora.budgets.ports import BudgetLedger
 from lumora.executions.gateway.control import BudgetTopupFrame
 from lumora.executions.gateway.errors import GatewayPolicyDeniedError
 from lumora.executions.gateway.models import (
+    AttemptSessionInfo,
     BudgetTopupRequest,
     BudgetTopupResponse,
     BudgetUsageRequest,
@@ -35,6 +36,63 @@ class GatewayBudgetHandler:
         self._budgets = budget_ledger
         self._on_fail_fast = on_fail_fast
         self._clock_ms = clock_ms
+
+    async def require_reservation(
+        self,
+        record: AdmissionRecord,
+        *,
+        execution_id: str,
+        call_key: str,
+        attempt: int,
+        reconcile_of_call_key: str | None = None,
+    ) -> int | None:
+        """Verify an active budget reservation (or held entry for reconcile) before minting."""
+        if record.budget is None:
+            return None
+        if self._budgets is None:
+            raise GatewayPolicyDeniedError("BudgetLedger required for budgeted admissions")
+        if reconcile_of_call_key is not None:
+            orig_key = LedgerEntryKey(
+                execution_id=execution_id, call_key=reconcile_of_call_key, attempt=attempt
+            )
+            orig = await self._budgets.get_entry(record.root_execution_id, orig_key)
+            if orig is None or orig.status not in (
+                LedgerEntryStatus.RESERVED,
+                LedgerEntryStatus.HELD_OUTCOME_UNKNOWN,
+            ):
+                raise GatewayPolicyDeniedError(
+                    f"Reconcile requires active/held entry for "
+                    f"{execution_id}:{reconcile_of_call_key}#{attempt}"
+                )
+            return 0
+        key = LedgerEntryKey(execution_id=execution_id, call_key=call_key, attempt=attempt)
+        entry = await self._budgets.get_entry(record.root_execution_id, key)
+        if entry is None or entry.status is not LedgerEntryStatus.RESERVED:
+            raise GatewayPolicyDeniedError(
+                f"Active reservation required for {execution_id}:{call_key}#{attempt}"
+            )
+        return entry.reserved_microusd
+
+    async def build_session_info(
+        self, session: StoredAttemptSession, record: AdmissionRecord
+    ) -> AttemptSessionInfo:
+        """Build authoritative AttemptSessionInfo combining deadline clamping and live budget."""
+        deadline_ms = record.budget.deadline_epoch_ms if record.budget is not None else None
+        token_exp_ms = session.claims.exp * 1000
+        effective_deadline_ms = (
+            min(deadline_ms, token_exp_ms) if deadline_ms is not None else token_exp_ms
+        )
+        remaining_ms = max(0, effective_deadline_ms - self._clock_ms())
+        remaining_uusd = await self.current_remaining_microusd(session, record)
+        return AttemptSessionInfo(
+            token_id=session.claims.token_id, root_execution_id=session.claims.root_execution_id,
+            execution_id=session.claims.execution_id, call_key=session.claims.call_key,
+            attempt=session.claims.attempt, placement=session.claims.placement,
+            operation_key=session.operation_key, deadline_epoch_ms=effective_deadline_ms,
+            remaining_ms=remaining_ms, remaining_microusd=remaining_uusd,
+            egress_proxy_required=session.egress_proxy_required,
+            grant_connection_by_resource=dict(session.grant_connection_by_resource),
+        )
 
     async def current_remaining_microusd(
         self, session: StoredAttemptSession, record: AdmissionRecord

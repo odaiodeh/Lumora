@@ -301,4 +301,8 @@ export class ControlPlaneClient implements P.ControlPlanePort {
       command,
     );
   }
+
+  listExecutionProfiles(): Promise<C.ExecutionProfileList> {
+    return this.http.request("GET", "/api/execution-profiles", C.executionProfileListSchema);
+  }
 }

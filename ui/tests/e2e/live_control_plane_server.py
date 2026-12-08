@@ -43,6 +43,7 @@ from lumora.executions.gateway import (
     AttemptTokenSigner,
     InMemoryAttemptStateStore,
 )
+from lumora.executions.profiles import ExecutionProfileCatalog, ExecutionProfileSummary
 from lumora.operations import ExecutionPlacement, OperationInvoker
 from lumora.policy import AdmissionPolicy
 from lumora.programs import CORE_PROGRAMS_PLUGIN
@@ -313,8 +314,37 @@ def build_live_e2e_app():
     res_probe = ResourceProbeService(catalog, res_store, cipher=cipher)
 
     prog_store = InMemoryProgramStore()
-    policy = AdmissionPolicy(catalog)
-    publisher = ProgramPublishService(catalog, prog_store, res_store, policy_hook=policy)
+    execution_profiles = ExecutionProfileCatalog(
+        {
+            "k8s-sandbox": ExecutionProfileSummary(
+                name="k8s-sandbox",
+                runner_type="k8s",
+                placement=ExecutionPlacement.SANDBOXED,
+                is_default=True,
+                supports_retained_environments=True,
+                description="Kubernetes sandboxed workspace",
+            ),
+            "openshell-sandbox": ExecutionProfileSummary(
+                name="openshell-sandbox",
+                runner_type="openshell",
+                placement=ExecutionPlacement.SANDBOXED,
+                supports_retained_environments=True,
+                description="OpenShell isolated sandbox",
+            ),
+            "trusted-worker": ExecutionProfileSummary(
+                name="trusted-worker",
+                runner_type="thread",
+                placement=ExecutionPlacement.TRUSTED,
+                supports_retained_environments=False,
+                description="In-process trusted worker",
+            ),
+        },
+        default_profile="k8s-sandbox",
+    )
+    policy = AdmissionPolicy(catalog, profile_lookup=execution_profiles)
+    publisher = ProgramPublishService(
+        catalog, prog_store, res_store, policy_hook=policy, profile_catalog=execution_profiles
+    )
     occurrences = OccurrenceRegistry()
 
     oauth_apps = OAuthAppRegistry(InMemoryOAuthAppStore(), cipher)
@@ -453,6 +483,7 @@ def build_live_e2e_app():
         subscriptions=subscriptions,
         policy=policy,
         attempt_gateway=gateway,
+        execution_profiles=execution_profiles,
         reviews=review_service,
         review_access=review_access,
     )

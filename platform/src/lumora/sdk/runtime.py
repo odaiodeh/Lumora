@@ -3,9 +3,10 @@
 from collections.abc import Mapping
 from typing import Any, Protocol, TypeVar, runtime_checkable
 
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, Field, JsonValue, model_validator
 
 from lumora.sdk.contracts import StreamDelivery
+from lumora.sdk.environments import validate_environment_name
 from lumora.sdk.keys import NonNegStrictInt, SdkModel
 from lumora.sdk.slots import CallBinding, ProgramBinding, ProgramSlot, Slot
 
@@ -19,6 +20,13 @@ class ProgramCallOptions(SdkModel):
     occurrence_key: str | None = None
     timeout_seconds: float | None = Field(default=None, gt=0)
     budget_cap_microusd: NonNegStrictInt | None = None
+    environment: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_environment(self) -> ProgramCallOptions:
+        if self.environment is not None:
+            validate_environment_name(self.environment)
+        return self
 
 
 @runtime_checkable

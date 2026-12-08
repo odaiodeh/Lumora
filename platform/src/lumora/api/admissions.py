@@ -320,7 +320,15 @@ async def execute_admitted(
             root_execution_id=result.admission.root_execution_id,
             status=ExecutionRunStatus.COMPLETED,
             output=result.output,
-            occurrences=len(result.runtime.occurrences.all_occurrences()),
+            occurrences=(
+                result.occurrence_count
+                if result.occurrence_count is not None
+                else (
+                    len(result.runtime.occurrences.all_occurrences())
+                    if result.runtime is not None
+                    else 0
+                )
+            ),
         )
     except Exception as exc:
         raise _translate_error(exc) from None
@@ -336,10 +344,16 @@ async def list_execution_approvals(
 ) -> list[ExecutionApprovalRecord]:
     """List mediated tool approvals for an authorized execution (Action Inbox & live inspector)."""
     try:
-        await admissions.get_observable_record(
+        record = await admissions.get_observable_record(
             execution_id, tenant_id=DEFAULT_TENANT_ID, observer_id=owner_key(caller)
         )
-        items = await gateway.list_approvals_for_execution(execution_id, pending_only=pending_only)
+        items = await gateway.list_approvals_for_execution(
+            execution_id,
+            pending_only=pending_only,
+            admission_id=str(record.admission_id),
+            tenant_id=record.tenant_id,
+            principal_id=record.principal_id,
+        )
         return list(items)
     except Exception as exc:
         raise _translate_error(exc) from None
@@ -361,14 +375,20 @@ async def resolve_execution_approval(
     """Resolve an active attempt-scoped approval (requires principal authority, never read-only)."""
     response.headers["Cache-Control"] = "no-store"
     try:
-        await admissions.get_record(
+        record = await admissions.get_record(
             execution_id, tenant_id=DEFAULT_TENANT_ID, principal_id=owner_key(caller)
         )
         decision = ApprovalDecision(
             approved=body.approved, actor_id=owner_key(caller), reason=body.reason
         )
         updated = await gateway.resolve_approval_for_execution(
-            execution_id, approval_id, decision, token_id=body.token_id
+            execution_id,
+            approval_id,
+            decision,
+            token_id=body.token_id,
+            admission_id=str(record.admission_id),
+            tenant_id=record.tenant_id,
+            principal_id=record.principal_id,
         )
         return ResolveApprovalHttpResponse(
             execution_id=execution_id,

@@ -1,11 +1,10 @@
-"""MongoDB, Artifact, and Zero-Vault HTTP adapters for AttemptGateway (DP9; runengine-free)."""
+"""Artifact and Zero-Vault HTTP adapters for AttemptGateway (DP9; pymongo/runengine-free)."""
 
 from lumora.executions.gateway.adapters.artifact_credentials import (
     ArtifactWorkflowCredentialAdapter,
     InMemoryArtifactWorkflowRepository,
 )
 from lumora.executions.gateway.adapters.http_client import GatewayHttpClient
-from lumora.executions.gateway.adapters.mongo_store import MongoAttemptStateStore
 from lumora.executions.gateway.adapters.receiver_ports import (
     EGRESS_PROXY_HANDLE_PREFIX,
     GatewayEgressHttpClientPool,
@@ -23,5 +22,4 @@ __all__ = [
     "GatewayProxyConnectionTokenPort",
     "GatewayResourceStore",
     "InMemoryArtifactWorkflowRepository",
-    "MongoAttemptStateStore",
 ]

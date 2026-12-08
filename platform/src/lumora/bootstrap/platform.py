@@ -9,50 +9,34 @@ import httpx
 from pymongo import AsyncMongoClient
 from pymongo.asynchronous.database import AsyncDatabase
 
-from lumora.admissions.subscriptions import SubscriptionPrincipalAuthorizer
+from lumora.admissions import AdmittedExecutionRunner
 from lumora.api.authentication import (
     DevelopmentAuthenticator,
     SessionAuthenticator,
     SessionReader,
 )
 from lumora.api.dependencies import Authenticator, HttpServices
-from lumora.bootstrap.settings.platform_settings import (
-    AuthenticationKind,
-    PlatformSettings,
-    StorageKind,
-)
-from lumora.bootstrap.v4 import (
-    compose_v4_dp7,
-    compose_v4_dp8,
-    compose_v4_dp9,
-    compose_v4_resources,
-    compose_v4_subscription_store,
-)
-from lumora.executions.gateway import AttemptStateStore, InMemoryAttemptStateStore
-from lumora.executions.gateway.adapters import (
-    ArtifactWorkflowCredentialAdapter,
-    InMemoryArtifactWorkflowRepository,
-    MongoAttemptStateStore,
-)
-from lumora.executions.gateway.adapters.dispatcher import ZeroVaultExecutionDispatcher
-from lumora.executions.gateway.adapters.run_engine_envelope import LumoraAttemptEnvelopeProvider
+from lumora.bootstrap.administration import settings_sections
+from lumora.bootstrap.program_launcher import RunEngineProgramLauncher
+from lumora.bootstrap.settings.platform_settings import AuthenticationKind, PlatformSettings
+from lumora.bootstrap.v4 import compose_v4_dp8
+from lumora.bootstrap.worker import compose_core_execution_stack
 from lumora.infrastructure.clients.adapters.redis import owned_redis
-from lumora.policy import AdmissionPolicy, PolicyConfig, default_policy_presets
-from lumora.programs.adapters.mongo_store import MongoProgramStore
-from lumora.programs.occurrences import OccurrenceRegistry
+from lumora.operations import OperationInvoker
+from lumora.programs.occurrences import OccurrenceCursorPage
 from lumora.programs.revisions.publisher import ProgramPublishService
-from lumora.programs.store import InMemoryProgramStore, ProgramStore
-from lumora.resources.adapters.http_pool import DestinationPolicy
-from lumora.services.access.adapters.mongo.artifact_workflow_access import (
-    MongoArtifactWorkflowRepository,
-)
 from lumora.services.access.administrators import AdministratorAccess, AdministratorPolicy
 from lumora.services.administration.adapters.mongo.administrators import (
     MongoAdministratorDirectory,
 )
+from lumora.services.administration.adapters.mongo.settings import MongoSettingsRepository
+from lumora.services.administration.service import ConfigurationService
+from lumora.services.artifacts.access import ArtifactAccessService
+from lumora.services.artifacts.adapters.access import SQLiteArtifactAccessRepository
 from lumora.services.artifacts.adapters.filesystem import FileArtifactRepository
 from lumora.services.artifacts.service import ArtifactService
-from lumora.services.artifacts.workflow_access import ArtifactWorkflowRepository
+from lumora.services.identity.adapters.mongo.consent import MongoConsents
+from lumora.services.identity.consent import ConsentService
 
 
 class _EmptySessionReader:
@@ -110,16 +94,6 @@ def _budget_operator_access(
     )
 
 
-async def _build_dp9_state_store(
-    database: AsyncDatabase[dict[str, Any]] | None,
-) -> AttemptStateStore:
-    if database is not None:
-        mongo_gw_state = MongoAttemptStateStore(database)
-        await mongo_gw_state.initialize()
-        return mongo_gw_state
-    return InMemoryAttemptStateStore()
-
-
 def _register_cron_loop(
     resources: AsyncExitStack,
     runner: Any,
@@ -146,155 +120,152 @@ def _register_cron_loop(
     resources.push_async_callback(_stop_cron_loop)
 
 
-async def _build_artifact_workflow_adapter(
+async def _build_admin_and_consents(
     settings: PlatformSettings,
+    mongo_client: AsyncMongoClient[dict[str, Any]] | None,
     database: AsyncDatabase[dict[str, Any]] | None,
-    admission_store: Any,
-    state_store: Any,
-) -> ArtifactWorkflowCredentialAdapter:
-    repo: ArtifactWorkflowRepository
-    if database is not None:
-        mongo_repo = MongoArtifactWorkflowRepository(database)
-        await mongo_repo.initialize()
-        repo = mongo_repo
-    else:
-        repo = InMemoryArtifactWorkflowRepository()
-    return ArtifactWorkflowCredentialAdapter(
-        repo,
-        admission_store=admission_store,
-        state_store=state_store,
+    admin_access: AdministratorAccess | None,
+) -> tuple[ConfigurationService | None, ConsentService | None]:
+    if mongo_client is None or database is None or admin_access is None:
+        return None, None
+    admin_db = mongo_client[settings.admin_config_database]
+    settings_repo = MongoSettingsRepository(admin_db[settings.admin_config_collection])
+    await settings_repo.initialize()
+    configuration = ConfigurationService(
+        settings_repo,
+        admin_access,
+        settings_sections(settings.admin_allowed_users),
+    )
+    consents = ConsentService(MongoConsents(database))
+    return configuration, consents
+
+
+async def _build_artifact_services(
+    settings: PlatformSettings,
+) -> tuple[ArtifactService | None, ArtifactAccessService | None]:
+    if settings.artifact_directory is None:
+        return None, None
+    artifacts = ArtifactService(
+        FileArtifactRepository(settings.artifact_directory),
         max_bytes=settings.artifact_max_bytes,
     )
+    access_repo = SQLiteArtifactAccessRepository(settings.artifact_directory / ".access")
+    await access_repo.initialize()
+    return artifacts, ArtifactAccessService(access_repo)
 
 
 @asynccontextmanager
 async def compose_platform(settings: PlatformSettings) -> AsyncIterator[HttpServices]:
-    """Assemble lifespan-owned v4 services and retained Control Plane stores."""
+    """Assemble lifespan-owned v4 Control Plane services over the shared execution stack."""
     async with AsyncExitStack() as resources:
-        database: AsyncDatabase[dict[str, Any]] | None = None
-        mongo_client: AsyncMongoClient[dict[str, Any]] | None = None
-        if settings.storage == StorageKind.MONGO:
-            mongo_client = AsyncMongoClient(settings.mongo_uri.get_secret_value())
-            resources.push_async_callback(mongo_client.close)
-            database = mongo_client[settings.mongo_database]
-
-        v4_resources = await resources.enter_async_context(
-            compose_v4_resources(
-                database=database,
-                encryption_key=settings.credential_encryption_key.get_secret_value() or None,
-                destination_policy=DestinationPolicy(
-                    allowed_hosts=frozenset(settings.allowed_egress_hosts),
-                    allow_private_networks=settings.allow_private_egress,
-                ),
-            )
-        )
-        admission_policy = AdmissionPolicy(
-            v4_resources.catalog,
-            config=PolicyConfig(extra_presets=default_policy_presets()),
-        )
-        program_store: ProgramStore
-        if database is not None:
-            mongo_programs = MongoProgramStore(database)
-            await mongo_programs.initialize()
-            program_store = mongo_programs
-        else:
-            program_store = InMemoryProgramStore()
+        core = await compose_core_execution_stack(settings, resources)
         program_publisher = ProgramPublishService(
-            v4_resources.catalog,
-            program_store,
-            v4_resources.store,
-            policy_hook=admission_policy,
+            core.v4_resources.catalog,
+            core.program_store,
+            core.v4_resources.store,
+            policy_hook=core.admission_policy,
+            profile_catalog=core.profile_registry.catalog,
         )
-        occurrence_registry = OccurrenceRegistry()
 
-        redis_client = None
-        redis_url = settings.redis_url.get_secret_value().strip()
-        if settings.storage == StorageKind.MONGO and redis_url:
-            redis_client = await resources.enter_async_context(owned_redis(redis_url))
+        async def _lookup_occurrences(
+            execution_id: str,
+            owner_id: str,
+            *,
+            after_cursor: int = 0,
+            limit: int = 100,
+        ) -> OccurrenceCursorPage | None:
+            local_page = await core.occurrence_registry.lookup(
+                execution_id, owner_id, after_cursor=after_cursor, limit=limit
+            )
+            if local_page is not None and local_page.total > 0:
+                return local_page
+            if core.occurrence_store is not None:
+                remote_page = await core.occurrence_store.lookup(
+                    execution_id, owner_id, after_cursor=after_cursor, limit=limit
+                )
+                if remote_page is not None:
+                    return remote_page
+            return local_page
 
-        sub_store = await compose_v4_subscription_store(database=database)
-        sub_authorizer = SubscriptionPrincipalAuthorizer(sub_store)
-        dp7 = await compose_v4_dp7(
-            v4_resources=v4_resources,
-            program_store=program_store,
-            database=database,
-            redis=redis_client,
-            authorizer=sub_authorizer,
-            policy_hook=admission_policy,
-            occurrence_registry=occurrence_registry,
-            allow_remote_connections=True,
-        )
         dp8 = await compose_v4_dp8(
-            v4_resources=v4_resources,
-            program_store=program_store,
-            admissions=dp7.admissions,
-            subscription_store=sub_store,
-        )
-        dp9_state_store = await _build_dp9_state_store(database)
-        artifact_wf_adapter = await _build_artifact_workflow_adapter(
-            settings, database, dp7.admission_store, dp9_state_store
-        )
-        raw_signing_key = settings.attempt_token_signing_key.get_secret_value().strip()
-        dp9 = await compose_v4_dp9(
-            v4_resources=v4_resources,
-            program_store=program_store,
-            dp7=dp7,
-            database=database,
-            state_store=dp9_state_store,
-            policy=admission_policy,
-            signing_key=raw_signing_key.encode("utf-8") if raw_signing_key else None,
-            gateway_url=settings.attempt_gateway_url,
-            workflow_credential_issuers={artifact_wf_adapter.purpose: artifact_wf_adapter},
+            v4_resources=core.v4_resources,
+            program_store=core.program_store,
+            admissions=core.dp7.admissions,
+            subscription_store=core.sub_store,
         )
         _register_cron_loop(
             resources,
             dp8.trigger_runner,
             interval_seconds=settings.cron_poll_interval_seconds,
         )
-        envelope_provider = LumoraAttemptEnvelopeProvider(dp9.attempt_gateway)
-        remote_dispatcher = ZeroVaultExecutionDispatcher(
-            admission_store=dp7.admission_store,
-            program_store=program_store,
-            gateway=dp9.attempt_gateway,
-            envelope_provider=envelope_provider,
-            budget_ledger=dp7.budget_ledger,
-            occurrence_registry=occurrence_registry,
+        program_launcher = RunEngineProgramLauncher(
+            host_config=settings.host,
+            profile_registry=core.profile_registry,
+            profile_resolver=core.profile_resolver,
+            program_store=core.program_store,
+            catalog=core.v4_resources.catalog,
+            gateway=core.dp9.attempt_gateway,
+            resource_store=core.v4_resources.store,
+            envelope_provider=core.envelope_provider,
+            remote_dispatcher=core.remote_dispatcher,
+            blob_store=core.blob_store,
+            gateway_url=settings.attempt_gateway_url,
+            occurrence_registry=core.occurrence_registry,
+            occurrence_store=core.occurrence_store,
+            environment_store_path=settings.environment_store_path,
         )
-        resources.callback(remote_dispatcher.close)
-        resources.push_async_callback(dp7.execution_runner.close)
+        execution_runner = AdmittedExecutionRunner(
+            admissions=core.dp7.admissions,
+            catalog=core.v4_resources.catalog,
+            program_store=core.program_store,
+            resource_store=core.v4_resources.store,
+            invoker=OperationInvoker(
+                core.v4_resources.catalog,
+                core.v4_resources.store,
+                dag_builder=core.v4_resources.dag_builder,
+            ),
+            budget_ledger=core.dp7.budget_ledger,
+            work_budgets=core.dp7.work_budgets,
+            occurrence_registry=core.occurrence_registry,
+            program_launcher=program_launcher,
+        )
+        resources.push_async_callback(program_launcher.close)
+        resources.push_async_callback(execution_runner.close)
 
-        artifacts: ArtifactService | None = None
-        if settings.artifact_directory is not None:
-            artifacts = ArtifactService(
-                FileArtifactRepository(settings.artifact_directory),
-                max_bytes=settings.artifact_max_bytes,
-            )
-
+        admin_access = _budget_operator_access(settings, core.mongo_client)
+        artifacts, artifact_access = await _build_artifact_services(settings)
+        configuration, consents = await _build_admin_and_consents(
+            settings, core.mongo_client, core.database, admin_access
+        )
         authenticator = await _build_authenticator(settings, resources)
 
         yield HttpServices(
             authenticate=authenticator,
-            catalog=v4_resources.catalog,
-            resources=v4_resources.library,
-            resource_probe=v4_resources.probe,
-            programs=program_store,
+            catalog=core.v4_resources.catalog,
+            resources=core.v4_resources.library,
+            resource_probe=core.v4_resources.probe,
+            programs=core.program_store,
             program_publisher=program_publisher,
-            occurrence_lookup=occurrence_registry.lookup,
-            event_lookup=occurrence_registry.lookup_events,
-            oauth_apps=dp7.oauth_apps,
-            connections=dp7.connections,
-            credential_broker=dp7.credential_broker,
-            budget_ledger=dp7.budget_ledger,
-            budget_operator_access=_budget_operator_access(settings, mongo_client),
-            admissions=dp7.admissions,
-            execution_runner=dp7.execution_runner,
+            occurrence_lookup=_lookup_occurrences,
+            event_lookup=core.occurrence_registry.lookup_events,
+            oauth_apps=core.dp7.oauth_apps,
+            connections=core.dp7.connections,
+            credential_broker=core.dp7.credential_broker,
+            budget_ledger=core.dp7.budget_ledger,
+            budget_operator_access=admin_access,
+            admissions=core.dp7.admissions,
+            execution_runner=execution_runner,
             subscriptions=dp8.subscriptions,
             subscription_runner=dp8.trigger_runner,
-            policy=dp9.policy,
-            attempt_gateway=dp9.attempt_gateway,
-            envelope_provider=envelope_provider,
-            remote_dispatcher=remote_dispatcher,
-            host_ports=v4_resources.host_ports,
+            policy=core.dp9.policy,
+            attempt_gateway=core.dp9.attempt_gateway,
+            envelope_provider=core.envelope_provider,
+            remote_dispatcher=core.remote_dispatcher,
+            execution_profiles=core.profile_registry.catalog,
+            host_ports=core.v4_resources.host_ports,
             artifacts=artifacts,
-            artifact_workflow_access=artifact_wf_adapter,
+            artifact_access=artifact_access,
+            artifact_workflow_access=core.artifact_wf_adapter,
+            configuration=configuration,
+            consents=consents,
         )

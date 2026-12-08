@@ -1,69 +1,45 @@
 """Run Engine RE-09 AttemptEnvelopeProvider adapter minting out-of-band AttemptTokens (K-11)."""
 
-import asyncio
-from dataclasses import dataclass
-from uuid import UUID
-
 from runengine.invocation.envelope import AttemptOrigin
 
-from lumora.executions.gateway.errors import GatewayAccessDeniedError, GatewayConflictError
+from lumora.executions.gateway.adapters.dispatch_store import (
+    AttemptDispatchKey,
+    AttemptDispatchRegistration,
+    AttemptDispatchStore,
+    InMemoryAttemptDispatchStore,
+    ResolvedDispatchLease,
+)
+from lumora.executions.gateway.errors import GatewayAccessDeniedError
 from lumora.executions.gateway.service import AttemptGateway
+from lumora.operations.mediation import ExecutionPlacement
 
-
-@dataclass(frozen=True)
-class AttemptDispatchKey:
-    """Unambiguous engine-verified dispatch identity preventing parallel/generation collisions."""
-
-    namespace: str
-    workflow_id: str
-    run_id: str
-    generation: str
-
-    @classmethod
-    def from_origin(cls, origin: AttemptOrigin) -> AttemptDispatchKey:
-        return cls(
-            namespace=origin.namespace,
-            workflow_id=origin.workflow_id,
-            run_id=origin.run_id,
-            generation=origin.generation,
-        )
-
-
-@dataclass(frozen=True)
-class AttemptDispatchRegistration:
-    """Dispatcher-side binding from engine-verified dispatch key to Lumora execution & call."""
-
-    execution_id: str
-    call_key: str
-    slot_path: str | None = None
-    operation_key: str | None = None
-    lumora_attempt: int | None = None
-    allowed_resource_ids: tuple[UUID, ...] | None = None
-    deadline_epoch_ms: int | None = None
-    gateway_url: str | None = None
+__all__ = [
+    "AttemptDispatchKey",
+    "AttemptDispatchRegistration",
+    "AttemptDispatchStore",
+    "InMemoryAttemptDispatchStore",
+    "LumoraAttemptEnvelopeProvider",
+    "ResolvedDispatchLease",
+]
 
 
 class LumoraAttemptEnvelopeProvider:
     """Dispatcher-only Run Engine RE-09 AttemptEnvelopeProvider using verified AttemptOrigin."""
 
-    def __init__(self, gateway: AttemptGateway) -> None:
+    def __init__(
+        self,
+        gateway: AttemptGateway,
+        *,
+        dispatch_store: AttemptDispatchStore | None = None,
+    ) -> None:
         self._gateway = gateway
-        self._lock = asyncio.Lock()
-        self._registrations: dict[AttemptDispatchKey, AttemptDispatchRegistration] = {}
-        self._pending_workflows: dict[tuple[str, str], AttemptDispatchRegistration] = {}
-        self._claimed_workflow_keys: dict[tuple[str, str], AttemptDispatchKey] = {}
-        self._last_token_ids: dict[AttemptDispatchKey, str] = {}
+        self._store: AttemptDispatchStore = dispatch_store or InMemoryAttemptDispatchStore()
 
     async def register_dispatch(
         self, key: AttemptDispatchKey, registration: AttemptDispatchRegistration
     ) -> None:
         """Bind an exact engine-verified dispatch key; fail closed on collision."""
-        async with self._lock:
-            if key in self._registrations:
-                raise GatewayConflictError(
-                    f"Duplicate active AttemptEnvelope registration for dispatch key {key!r}"
-                )
-            self._registrations[key] = registration
+        await self._store.register_dispatch(key, registration)
 
     async def register_pending_workflow(
         self,
@@ -73,26 +49,75 @@ class LumoraAttemptEnvelopeProvider:
         registration: AttemptDispatchRegistration,
     ) -> None:
         """Register one pre-start workflow origin claimed atomically by its first (run_id, gen)."""
-        wf_key = (namespace, workflow_id)
-        async with self._lock:
-            if wf_key in self._pending_workflows or wf_key in self._claimed_workflow_keys:
-                raise GatewayConflictError(
-                    f"Duplicate pending workflow registration for {wf_key!r}"
-                )
-            self._pending_workflows[wf_key] = registration
+        await self._store.register_pending_workflow(
+            namespace=namespace, workflow_id=workflow_id, registration=registration
+        )
+
+    async def register_pending_step(
+        self,
+        *,
+        namespace: str,
+        workflow_id: str,
+        lease_id: str,
+        registration: AttemptDispatchRegistration,
+        env_id: str | None = None,
+    ) -> None:
+        """Register one pending named-env step lease claimed by engine-verified (env_id, act)."""
+        await self._store.register_pending_step(
+            namespace=namespace,
+            workflow_id=workflow_id,
+            lease_id=lease_id,
+            registration=registration,
+            env_id=env_id,
+        )
+
+    async def has_step_lease(
+        self, *, namespace: str, workflow_id: str, lease_id: str
+    ) -> bool:
+        return await self._store.has_step_lease(
+            namespace=namespace, workflow_id=workflow_id, lease_id=lease_id
+        )
+
+    async def get_workflow_generation(
+        self, *, namespace: str, workflow_id: str
+    ) -> str | None:
+        return await self._store.get_workflow_generation(
+            namespace=namespace, workflow_id=workflow_id
+        )
 
     async def last_token_id(self, key: AttemptDispatchKey) -> str | None:
-        async with self._lock:
-            return self._last_token_ids.get(key)
+        return await self._store.last_token_id(key)
 
     async def last_token_id_for_workflow(
         self, *, namespace: str, workflow_id: str
     ) -> str | None:
-        async with self._lock:
-            claimed = self._claimed_workflow_keys.get((namespace, workflow_id))
-            if claimed is None:
-                return None
-            return self._last_token_ids.get(claimed)
+        return await self._store.last_token_id_for_workflow(
+            namespace=namespace, workflow_id=workflow_id
+        )
+
+    async def last_token_id_for_step(
+        self, *, namespace: str, workflow_id: str, lease_id: str
+    ) -> str | None:
+        return await self._store.last_token_id_for_step(
+            namespace=namespace, workflow_id=workflow_id, lease_id=lease_id
+        )
+
+    async def _close_token(
+        self,
+        token_id: str | None,
+        *,
+        succeeded: bool,
+        mark_terminal: bool,
+        reason: str,
+    ) -> None:
+        if token_id is None:
+            return
+        if succeeded:
+            await self._gateway.complete_attempt(token_id, mark_terminal=mark_terminal)
+        else:
+            await self._gateway.revoke_attempt(
+                token_id, reason=reason, mark_terminal=mark_terminal
+            )
 
     async def complete_dispatch(
         self,
@@ -103,19 +128,56 @@ class LumoraAttemptEnvelopeProvider:
         reason: str = "dispatch_completed",
     ) -> str | None:
         """Unregister dispatch and immediately close/revoke its last minted AttemptToken."""
-        async with self._lock:
-            self._registrations.pop(key, None)
-            token_id = self._last_token_ids.pop(key, None)
-            wf_key = (key.namespace, key.workflow_id)
-            if self._claimed_workflow_keys.get(wf_key) == key:
-                self._claimed_workflow_keys.pop(wf_key, None)
-        if token_id is not None:
-            if succeeded:
-                await self._gateway.complete_attempt(token_id, mark_terminal=mark_terminal)
-            else:
-                await self._gateway.revoke_attempt(
-                    token_id, reason=reason, mark_terminal=mark_terminal
-                )
+        token_id = await self._store.pop_dispatch(key)
+        await self._close_token(
+            token_id, succeeded=succeeded, mark_terminal=mark_terminal, reason=reason
+        )
+        return token_id
+
+    async def close_step_token(
+        self,
+        *,
+        namespace: str,
+        workflow_id: str,
+        lease_id: str,
+        succeeded: bool = True,
+        mark_terminal: bool = False,
+        reason: str = "step_completed",
+    ) -> str | None:
+        """Close/revoke a step's AttemptToken while keeping the lease until settlement finishes."""
+        token_id = await self._store.last_token_id_for_step(
+            namespace=namespace, workflow_id=workflow_id, lease_id=lease_id
+        )
+        await self._close_token(
+            token_id, succeeded=succeeded, mark_terminal=mark_terminal, reason=reason
+        )
+        return token_id
+
+    async def list_steps_for_workflow(
+        self, *, namespace: str, workflow_id: str
+    ) -> tuple[tuple[str, AttemptDispatchRegistration, str | None], ...]:
+        """List active step leases for a workflow without deleting them."""
+        return await self._store.list_steps_for_workflow(
+            namespace=namespace, workflow_id=workflow_id
+        )
+
+    async def complete_step(
+        self,
+        *,
+        namespace: str,
+        workflow_id: str,
+        lease_id: str,
+        succeeded: bool = True,
+        mark_terminal: bool = True,
+        reason: str = "step_completed",
+    ) -> str | None:
+        """Unregister a named-env step lease and immediately close/revoke its AttemptToken."""
+        token_id = await self._store.pop_step(
+            namespace=namespace, workflow_id=workflow_id, lease_id=lease_id
+        )
+        await self._close_token(
+            token_id, succeeded=succeeded, mark_terminal=mark_terminal, reason=reason
+        )
         return token_id
 
     async def complete_workflow(
@@ -126,48 +188,28 @@ class LumoraAttemptEnvelopeProvider:
         succeeded: bool = True,
         mark_terminal: bool = True,
         reason: str = "workflow_completed",
-    ) -> str | None:
-        """Close/revoke a pending or claimed pre-start workflow registration."""
-        wf_key = (namespace, workflow_id)
-        async with self._lock:
-            self._pending_workflows.pop(wf_key, None)
-            claimed = self._claimed_workflow_keys.pop(wf_key, None)
-            token_id: str | None = None
-            if claimed is not None:
-                self._registrations.pop(claimed, None)
-                token_id = self._last_token_ids.pop(claimed, None)
-        if token_id is not None:
-            if succeeded:
-                await self._gateway.complete_attempt(token_id, mark_terminal=mark_terminal)
-            else:
-                await self._gateway.revoke_attempt(
-                    token_id, reason=reason, mark_terminal=mark_terminal
-                )
-        return token_id
-
-    async def _resolve_registration(
-        self, origin: AttemptOrigin
-    ) -> tuple[AttemptDispatchKey, AttemptDispatchRegistration]:
-        key = AttemptDispatchKey.from_origin(origin)
-        wf_key = (origin.namespace, origin.workflow_id)
-        async with self._lock:
-            reg = self._registrations.get(key)
-            if reg is not None:
-                return key, reg
-            pending = self._pending_workflows.pop(wf_key, None)
-            if pending is not None:
-                self._registrations[key] = pending
-                self._claimed_workflow_keys[wf_key] = key
-                return key, pending
-        raise GatewayAccessDeniedError(
-            f"No admitted Lumora dispatch registered for origin "
-            f"({origin.namespace!r}, {origin.workflow_id!r}, {origin.run_id!r}, "
-            f"gen={origin.generation!r})"
+    ) -> tuple[AttemptDispatchRegistration, ...]:
+        """Close/revoke a workflow registration and return any lingering unfinalized step leases."""
+        lingering = await self._store.pop_all_steps_for_workflow(
+            namespace=namespace, workflow_id=workflow_id
         )
+        for _, step_token in lingering:
+            if step_token is not None:
+                await self._close_token(
+                    step_token, succeeded=False, mark_terminal=True, reason=reason
+                )
+        token_id = await self._store.pop_workflow(namespace=namespace, workflow_id=workflow_id)
+        await self._close_token(
+            token_id, succeeded=succeeded, mark_terminal=mark_terminal, reason=reason
+        )
+        return tuple(reg for reg, _ in lingering)
 
-    async def __call__(self, origin: AttemptOrigin) -> bytes:
+    async def __call__(self, origin: AttemptOrigin) -> bytes | None:
         """Mint one fresh signed AttemptToken per attempt strictly from engine-verified origin."""
-        key, reg = await self._resolve_registration(origin)
+        lease = await self._store.resolve_origin(origin)
+        reg = lease.registration
+        if not reg.mint_envelope:
+            return None
         effective_attempt = (
             reg.lumora_attempt if reg.lumora_attempt is not None else origin.attempt
         )
@@ -176,28 +218,34 @@ class LumoraAttemptEnvelopeProvider:
         )
         deadlines = [d for d in (reg.deadline_epoch_ms, origin_deadline_ms) if d is not None]
         effective_deadline_ms = min(deadlines) if deadlines else None
+        eff_place = (
+            ExecutionPlacement(reg.effective_placement)
+            if reg.effective_placement is not None
+            else None
+        )
         envelope_bytes, claims = await self._gateway.mint_attempt_envelope(
             execution_id=reg.execution_id,
+            admission_id=reg.admission_id,
             call_key=reg.call_key,
             attempt=effective_attempt,
             slot_path=reg.slot_path,
             operation_key=reg.operation_key,
             allowed_resource_ids=reg.allowed_resource_ids,
+            budget_scope_ids=reg.budget_scope_ids,
+            reconcile_of_call_key=reg.reconcile_of_call_key,
             deadline_epoch_ms=effective_deadline_ms,
             gateway_url=reg.gateway_url,
+            effective_placement=eff_place,
+            remote_target=reg.remote_target,
         )
-        still_registered = False
-        async with self._lock:
-            if key in self._registrations:
-                self._last_token_ids[key] = claims.token_id
-                still_registered = True
+        still_registered = await self._store.record_minted_token(lease, claims.token_id)
         if not still_registered:
             await self._gateway.revoke_attempt(
                 claims.token_id,
                 reason="dispatch_closed_during_mint",
-                mark_terminal=True,
+                mark_terminal=False,
             )
             raise GatewayAccessDeniedError(
-                f"Dispatch {key!r} completed or was cancelled while minting AttemptToken"
+                f"Dispatch {lease.key!r} completed or was cancelled while minting AttemptToken"
             )
         return envelope_bytes

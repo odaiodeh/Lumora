@@ -14,6 +14,8 @@ import {
   mutateGraphAddStep,
   mutateGraphConnectEdge,
   mutateGraphConvertRouteMode,
+  mutateGraphDeleteEnvironment,
+  mutateGraphSetEnvironment,
   mutateGraphUpsertRoute,
   parseExactNonNegSafeInt,
   parseGraphConfigStrict,
@@ -350,5 +352,69 @@ describe("Lumora v4 UI Domain Logic", () => {
       firstDelivery: "delta",
     });
     handle.stop();
+  });
+
+  it("round-trips Program environments, per-step environment binding, and child environment_imports", () => {
+    let graph: GraphDraft = createEmptyGraphDraft();
+    graph = mutateGraphSetEnvironment(graph, "sandbox_ws", {
+      kind: "owned",
+      profile: "k8s-sandbox",
+      description: "Shared K8s workspace",
+    });
+    graph = mutateGraphSetEnvironment(graph, "parent_in", {
+      kind: "imported",
+      description: "Borrowed from parent",
+    });
+    graph = mutateGraphAddStep(graph, {
+      uid: "code_step",
+      binding: {
+        kind: "operation",
+        operation_key: "web.fetch@1",
+        config: {},
+        environment: "sandbox_ws",
+      },
+      input_mapping: {},
+      channel_writes: [],
+    });
+    graph = mutateGraphAddStep(graph, {
+      uid: "child_step",
+      binding: {
+        kind: "program",
+        inline_coordinator_key: "lumora.human_review@1",
+        inline_config: {},
+        environment_imports: { child_ws: "sandbox_ws" },
+      },
+      input_mapping: {},
+      channel_writes: [],
+    });
+    graph = mutateGraphConnectEdge(graph, "code_step", "child_step");
+
+    expect(validateGraphSemantics(graph)).toEqual([]);
+
+    const serialized = JSON.stringify(serializeGraphDraft(graph));
+    const reparsed = parseGraphJsonText(serialized);
+    expect(reparsed.ok).toBe(true);
+    if (!reparsed.ok) return;
+    expect(reparsed.graph.environments.sandbox_ws).toEqual({
+      kind: "owned",
+      profile: "k8s-sandbox",
+      description: "Shared K8s workspace",
+    });
+    expect(reparsed.graph.environments.parent_in).toEqual({
+      kind: "imported",
+      description: "Borrowed from parent",
+    });
+
+    const flow = graphToFlowElements(reparsed.graph, SAMPLE_CALLABLES);
+    expect(flow.nodes.find((n) => n.id === "code_step")?.data.environment).toBe("sandbox_ws");
+
+    // Removing an environment clears dangling step environment & child import references.
+    const cleaned = mutateGraphDeleteEnvironment(reparsed.graph, "sandbox_ws");
+    expect(cleaned.environments.sandbox_ws).toBeUndefined();
+    const step0 = cleaned.steps.find((s) => s.uid === "code_step");
+    const step1 = cleaned.steps.find((s) => s.uid === "child_step");
+    expect(step0?.binding.kind === "operation" ? step0.binding.environment : "bad").toBeNull();
+    expect(step1?.binding.kind === "program" ? step1.binding.environment_imports : null).toEqual({});
+    expect(validateGraphSemantics(cleaned)).toEqual([]);
   });
 });

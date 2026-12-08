@@ -1,7 +1,10 @@
 """Zero-Vault isolated receiver bootstrap consuming Run Engine RE-09 attempt_envelope (S-05)."""
 
 import asyncio
+import hashlib
+import json
 import os
+import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack, suppress
@@ -16,8 +19,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from runengine.invocation.envelope import current_attempt_envelope
 from runengine.invocation.receiver import ReceiverCommand
 
+from lumora.bootstrap.catalog import build_v4_catalog
 from lumora.bootstrap.settings.plugins import DEFAULT_PLUGINS
-from lumora.bootstrap.v4 import build_v4_catalog
 from lumora.budgets import DeadlineExceededError
 from lumora.catalog import Catalog
 from lumora.executions.gateway import (
@@ -41,13 +44,17 @@ from lumora.operations import (
     OperationInvoker,
     TaintRedactor,
 )
+from lumora.operations.host import LocalSubprocessRunner, LocalWorkspaceFiles
 from lumora.policy import AdmissionPolicy, PolicyConfig, TieredPluginLoader, default_policy_presets
 from lumora.policy.adapters import Ed25519ManifestVerifier
+from lumora.programs.blobs import hydrate_json_with_reader, is_blob_ref_payload
 from lumora.resources.adapters.http_pool import DestinationPolicy, HttpxClientPool
 from lumora.sdk import (
     ConnectionTokenPort,
     HttpClientPool,
+    SubprocessRunner,
     TrustTier,
+    WorkspaceFiles,
     get_host_port_metadata,
 )
 
@@ -79,6 +86,7 @@ class ZeroVaultReceiverSettings(BaseSettings):
     tier2_manifest_paths: tuple[str, ...] = ()
     tier2_ed25519_public_key_b64: str | None = None
     tier2_handler_modules: tuple[str, ...] = ()
+    workspace_root: Path | None = None
 
 
 def _load_sandbox_catalog_and_handlers(
@@ -188,17 +196,17 @@ async def _invoke_tier2_sandboxed(
     )
 
 
-async def _run_with_deadline_and_cancel(
-    coro: Awaitable[OperationAttemptResult],
+async def _run_with_deadline_and_cancel[T](
+    coro: Awaitable[T],
     *,
     remaining_ms: int,
     cancel_signal: asyncio.Event,
     cancel_reasons: list[str],
     redactor: TaintRedactor,
-) -> OperationAttemptResult:
+) -> T:
     """Enforce host-local monotonic deadline and live CancelFrame task cancellation."""
     monotonic_deadline = time.monotonic() + (remaining_ms / 1000.0)
-    op_task: asyncio.Task[OperationAttemptResult] = asyncio.create_task(coro)  # type: ignore[arg-type]
+    op_task: asyncio.Task[T] = asyncio.create_task(coro)  # type: ignore[arg-type]
     cancel_task = asyncio.create_task(cancel_signal.wait())
     try:
         timeout_s = max(0.0, monotonic_deadline - time.monotonic())
@@ -239,6 +247,7 @@ async def _build_receiver_host_ports(
     redactor: TaintRedactor,
     authoritative_grants: Mapping[UUID, UUID],
     egress_proxy_required: bool,
+    root_execution_id: str,
     direct_http_transport: httpx.AsyncBaseTransport | None,
     extra_host_ports: Mapping[str, object] | None,
 ) -> dict[str, object]:
@@ -260,29 +269,117 @@ async def _build_receiver_host_ports(
         grant_connection_by_resource=authoritative_grants,
         egress_proxy_required=egress_proxy_required,
     )
+    ws_base = cfg.workspace_root or (Path(tempfile.gettempdir()) / "lumora-workspaces")
+    ws_base.mkdir(parents=True, exist_ok=True)
+    exec_ws_dir = ws_base / hashlib.sha256(root_execution_id.encode()).hexdigest()
+    exec_ws_dir.mkdir(parents=True, exist_ok=True)
     host_ports: dict[str, object] = dict(extra_host_ports or {})
     host_ports[get_host_port_metadata(HttpClientPool).key] = egress_pool
     host_ports[get_host_port_metadata(ConnectionTokenPort).key] = token_port
+    host_ports.setdefault(
+        get_host_port_metadata(WorkspaceFiles).key,
+        LocalWorkspaceFiles(ws_base, root_execution_id),
+    )
+    host_ports.setdefault(
+        get_host_port_metadata(SubprocessRunner).key,
+        LocalSubprocessRunner(workspace_root=exec_ws_dir),
+    )
     return host_ports
 
 
-async def execute_zero_vault_operation(
+async def _open_receiver_session(
+    stack: AsyncExitStack,
     *,
+    cfg: ZeroVaultReceiverSettings,
+    envelope: AttemptEnvelopePayload,
     operation_key: str,
-    config: Mapping[str, JsonValue],
-    input_data: Mapping[str, JsonValue],
-    owner_id: str,
-    occurrence_key: str | None = None,
+    occurrence_key: str | None,
+    explicit_grants: Mapping[UUID, UUID] | None,
+    gateway_transport: httpx.AsyncBaseTransport | None,
+    direct_http_transport: httpx.AsyncBaseTransport | None,
+    extra_host_ports: Mapping[str, object] | None,
+    redactor: TaintRedactor,
+) -> tuple[
+    GatewayHttpClient,
+    AttemptSessionInfo,
+    dict[str, object],
+    GatewayResourceStore,
+    GatewayOperationContext,
+    asyncio.Event,
+    list[str],
+]:
+    gw_client = await stack.enter_async_context(
+        GatewayHttpClient(
+            envelope, transport=gateway_transport, timeout_seconds=cfg.http_timeout_seconds
+        )
+    )
+    session_info = await gw_client.verify_session()
+    authoritative_grants = _validate_authoritative_dispatch(
+        session_info, operation_key=operation_key, explicit_grants=explicit_grants
+    )
+    host_ports = await _build_receiver_host_ports(
+        stack, cfg=cfg, gw_client=gw_client, redactor=redactor,
+        authoritative_grants=authoritative_grants,
+        egress_proxy_required=session_info.egress_proxy_required,
+        root_execution_id=envelope.root_execution_id,
+        direct_http_transport=direct_http_transport, extra_host_ports=extra_host_ports,
+    )
+    cancel_signal = asyncio.Event()
+    cancel_reasons: list[str] = []
+    resource_store = GatewayResourceStore(gw_client, redactor)
+    gw_ctx = await stack.enter_async_context(
+        GatewayOperationContext(
+            gw_client, redactor=redactor, occurrence_key=occurrence_key,
+            initial_remaining_microusd=session_info.remaining_microusd,
+            deadline_epoch_ms=session_info.deadline_epoch_ms,
+            egress_proxy_required=session_info.egress_proxy_required,
+            control_poll_wait_seconds=cfg.control_poll_wait_seconds,
+            on_cancel=lambda r: (cancel_reasons.append(r), cancel_signal.set()),
+        ).lifecycle(start_control_pump=True)
+    )
+    return (
+        gw_client,
+        session_info,
+        host_ports,
+        resource_store,
+        gw_ctx,
+        cancel_signal,
+        cancel_reasons,
+    )
+
+
+async def _spill_output_via_gateway(
+    gw_client: GatewayHttpClient, output: JsonValue, *, threshold_bytes: int | None
+) -> JsonValue:
+    if threshold_bytes is None or is_blob_ref_payload(output):
+        return output
+    raw = json.dumps(output, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
+    if len(raw) <= threshold_bytes:
+        return output
+    stored = await gw_client.put_blob(raw, "application/json")
+    return {
+        "kind": "blob_artifact_ref",
+        "ref": stored.ref,
+        "sha256": stored.sha256,
+        "size_bytes": stored.size_bytes,
+        "media_type": "application/json",
+    }
+
+
+async def execute_zero_vault_operation(
+    *, operation_key: str, config: Mapping[str, JsonValue], input_data: Mapping[str, JsonValue],
+    owner_id: str, occurrence_key: str | None = None,
     grant_connection_by_resource: Mapping[UUID, UUID] | None = None,
-    settings: ZeroVaultReceiverSettings | None = None,
-    catalog: Catalog | None = None,
+    settings: ZeroVaultReceiverSettings | None = None, catalog: Catalog | None = None,
     tier2_handlers: Mapping[str, Tier2SandboxHandler] | None = None,
     gateway_transport: httpx.AsyncBaseTransport | None = None,
     direct_http_transport: httpx.AsyncBaseTransport | None = None,
     extra_host_ports: Mapping[str, object] | None = None,
-    envelope_bytes: bytes | None = None,
+    envelope_bytes: bytes | None = None, inline_threshold_bytes: int | None = None,
 ) -> OperationAttemptResult:
-    """Authenticate attempt, enforce monotonic deadline & cancel, and run Tier-1 or Tier-2 op."""
+    """Authenticate attempt, hydrate/spill Claim-Check blobs, and run Tier-1 or Tier-2 op."""
     assert_zero_vault_environment()
     cfg = settings or ZeroVaultReceiverSettings()
     envelope = read_attempt_envelope(envelope_bytes)
@@ -292,81 +389,47 @@ async def execute_zero_vault_operation(
     redactor = TaintRedactor((envelope.attempt_token.get_secret_value(),))
 
     async with AsyncExitStack() as stack:
-        gw_client = await stack.enter_async_context(
-            GatewayHttpClient(
-                envelope,
-                transport=gateway_transport,
-                timeout_seconds=cfg.http_timeout_seconds,
-            )
-        )
-        session_info = await gw_client.verify_session()
-        authoritative_grants = _validate_authoritative_dispatch(
+        (
+            gw_client,
             session_info,
-            operation_key=operation_key,
-            explicit_grants=grant_connection_by_resource,
+            host_ports,
+            resource_store,
+            gw_ctx,
+            cancel_signal,
+            cancel_reasons,
+        ) = await _open_receiver_session(
+            stack, cfg=cfg, envelope=envelope, operation_key=operation_key,
+            occurrence_key=occurrence_key, explicit_grants=grant_connection_by_resource,
+            gateway_transport=gateway_transport, direct_http_transport=direct_http_transport,
+            extra_host_ports=extra_host_ports, redactor=redactor,
         )
-        host_ports = await _build_receiver_host_ports(
-            stack,
-            cfg=cfg,
-            gw_client=gw_client,
-            redactor=redactor,
-            authoritative_grants=authoritative_grants,
-            egress_proxy_required=session_info.egress_proxy_required,
-            direct_http_transport=direct_http_transport,
-            extra_host_ports=extra_host_ports,
+        hydrated_in = await hydrate_json_with_reader(
+            dict(input_data), gw_client.get_blob, label=f"{operation_key}:input"
         )
-        cancel_signal = asyncio.Event()
-        cancel_reasons: list[str] = []
-
-        def _on_cancel(reason: str) -> None:
-            cancel_reasons.append(reason)
-            cancel_signal.set()
-
-        resource_store = GatewayResourceStore(gw_client, redactor)
-        gw_ctx = await stack.enter_async_context(
-            GatewayOperationContext(
-                gw_client,
-                redactor=redactor,
-                occurrence_key=occurrence_key,
-                initial_remaining_microusd=session_info.remaining_microusd,
-                deadline_epoch_ms=session_info.deadline_epoch_ms,
-                egress_proxy_required=session_info.egress_proxy_required,
-                control_poll_wait_seconds=cfg.control_poll_wait_seconds,
-                on_cancel=_on_cancel,
-            ).lifecycle(start_control_pump=True)
-        )
+        eff_input = hydrated_in if isinstance(hydrated_in, Mapping) else dict(input_data)
         desc = active_catalog.operation(operation_key)
         if desc.trust_tier is TrustTier.UNTRUSTED_SANDBOX:
             coro = _invoke_tier2_sandboxed(
-                catalog=active_catalog,
-                operation_key=operation_key,
-                config=config,
-                input_data=input_data,
-                placement=session_info.placement,
-                gw_ctx=gw_ctx,
-                host_ports=host_ports,
-                tier2_handlers=active_tier2_handlers,
+                catalog=active_catalog, operation_key=operation_key, config=config,
+                input_data=eff_input, placement=session_info.placement, gw_ctx=gw_ctx,
+                host_ports=host_ports, tier2_handlers=active_tier2_handlers,
             )
         else:
             invoker = OperationInvoker(active_catalog, resource_store)
             coro = invoker.invoke(
-                operation_key,
-                config=config,
-                input_data=input_data,
-                call=gw_ctx.call,
-                owner_id=owner_id,
-                placement=session_info.placement,
-                host_ports=host_ports,
+                operation_key, config=config, input_data=eff_input, call=gw_ctx.call,
+                owner_id=owner_id, placement=session_info.placement, host_ports=host_ports,
                 context=gw_ctx,  # type: ignore[arg-type]
             )
         result = await _run_with_deadline_and_cancel(
-            coro,
-            remaining_ms=session_info.remaining_ms,
-            cancel_signal=cancel_signal,
-            cancel_reasons=cancel_reasons,
-            redactor=redactor,
+            coro, remaining_ms=session_info.remaining_ms, cancel_signal=cancel_signal,
+            cancel_reasons=cancel_reasons, redactor=redactor,
         )
-        return result.model_copy(update={"output": redactor.redact_json(result.output)})
+        clean_out = redactor.redact_json(result.output)
+        spilled_out = await _spill_output_via_gateway(
+            gw_client, clean_out, threshold_bytes=inline_threshold_bytes
+        )
+        return result.model_copy(update={"output": spilled_out})
 
 
 async def invoke_zero_vault_from_run_engine(
@@ -382,6 +445,7 @@ async def invoke_zero_vault_from_run_engine(
     call_key: str | None = None,
     execution_id: str | None = None,
     root_execution_id: str | None = None,
+    inline_threshold_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Importable Run Engine receiver function executing strictly from RE-09 attempt_envelope."""
     # Untrusted caller metadata is ignored; placement/identity come strictly from AttemptGateway.
@@ -392,14 +456,57 @@ async def invoke_zero_vault_from_run_engine(
         else None
     )
     result = await execute_zero_vault_operation(
-        operation_key=operation_key,
-        config=config,
-        input_data=input_data,
-        owner_id=owner_id,
-        occurrence_key=occurrence_key,
-        grant_connection_by_resource=grant_map,
+        operation_key=operation_key, config=config, input_data=input_data, owner_id=owner_id,
+        occurrence_key=occurrence_key, grant_connection_by_resource=grant_map,
+        inline_threshold_bytes=inline_threshold_bytes,
     )
     return result.model_dump(mode="json")
+
+
+async def reconcile_zero_vault_from_run_engine(
+    operation_key: str,
+    config: dict[str, Any],
+    input_data: dict[str, Any],
+    owner_id: str,
+    occurrence_key: str | None = None,
+) -> dict[str, Any]:
+    """Run @op.reconcile inside Zero-Vault receiver with verified placement & scoped host ports."""
+    assert_zero_vault_environment()
+    cfg = ZeroVaultReceiverSettings()
+    envelope = read_attempt_envelope()
+    active_catalog, _ = _load_sandbox_catalog_and_handlers(
+        cfg, explicit_catalog=None, explicit_handlers=None
+    )
+    redactor = TaintRedactor((envelope.attempt_token.get_secret_value(),))
+    async with AsyncExitStack() as stack:
+        (
+            gw_client,
+            session_info,
+            host_ports,
+            resource_store,
+            gw_ctx,
+            cancel_signal,
+            cancel_reasons,
+        ) = await _open_receiver_session(
+            stack, cfg=cfg, envelope=envelope, operation_key=operation_key,
+            occurrence_key=occurrence_key, explicit_grants=None, gateway_transport=None,
+            direct_http_transport=None, extra_host_ports=None, redactor=redactor,
+        )
+        hydrated_in = await hydrate_json_with_reader(
+            dict(input_data), gw_client.get_blob, label=f"{operation_key}:reconcile-input"
+        )
+        eff_input = hydrated_in if isinstance(hydrated_in, Mapping) else dict(input_data)
+        invoker = OperationInvoker(active_catalog, resource_store)
+        coro = invoker.reconcile(
+            operation_key, config=config, input_data=eff_input, call=gw_ctx.call,
+            owner_id=owner_id, placement=session_info.placement, host_ports=host_ports,
+            context=gw_ctx,  # type: ignore[arg-type]
+        )
+        rec = await _run_with_deadline_and_cancel(
+            coro, remaining_ms=session_info.remaining_ms, cancel_signal=cancel_signal,
+            cancel_reasons=cancel_reasons, redactor=redactor,
+        )
+        return redactor.redact_json(rec.model_dump(mode="json"))  # type: ignore[return-value]
 
 
 def main(argv: Sequence[str] | None = None) -> None:

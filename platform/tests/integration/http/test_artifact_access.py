@@ -15,7 +15,7 @@ from lumora.services.artifacts.service import ArtifactService
 from lumora.services.identity.domain import Identity
 
 
-async def test_transfer_grants_remain_scoped_and_revocation_persists(platform, tmp_path):
+async def test_transfer_grants_remain_scoped_and_revocation_persists(tmp_path):
     async def authenticate(request):
         name = request.headers.get("X-Human")
         if name not in {"owner", "other"}:
@@ -25,9 +25,7 @@ async def test_transfer_grants_remain_scoped_and_revocation_persists(platform, t
     repository = SQLiteArtifactAccessRepository(tmp_path / "access")
     await repository.initialize()
     app = create_app(
-        platform.programs,
-        platform.executions,
-        authenticate,
+        authenticate=authenticate,
         artifacts=ArtifactService(FileArtifactRepository(tmp_path / "objects")),
         artifact_access=ArtifactAccessService(repository),
     )
@@ -138,7 +136,7 @@ async def test_transfer_grants_remain_scoped_and_revocation_persists(platform, t
     assert (await restored.get(grant["grant_id"])).grant.revoked
 
 
-async def test_workflow_artifact_authority_cannot_escape_scope_or_become_human(platform, tmp_path):
+async def test_workflow_artifact_authority_cannot_escape_scope_or_become_human(tmp_path):
     case = ArtifactWorkflowCase.create(MemoryArtifactWorkflowRepository())
     _, token = await case.provision()
 
@@ -148,9 +146,7 @@ async def test_workflow_artifact_authority_cannot_escape_scope_or_become_human(p
     repository = SQLiteArtifactAccessRepository(tmp_path / "access")
     await repository.initialize()
     app = create_app(
-        platform.programs,
-        platform.executions,
-        authenticate,
+        authenticate=authenticate,
         artifacts=ArtifactService(FileArtifactRepository(tmp_path / "objects")),
         artifact_access=ArtifactAccessService(repository),
     )

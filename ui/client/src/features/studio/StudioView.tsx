@@ -4,6 +4,7 @@ import {
   type AdmissionSummary,
   type CallableDescriptor,
   type DriftReport,
+  type ExecutionProfileSummary,
   type GraphDraft,
   type ProgramDraft,
 } from "../../contracts";
@@ -73,10 +74,21 @@ export function StudioView({
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [drift, setDrift] = useState<DriftReport | null>(null);
   const [showAddStep, setShowAddStep] = useState(false);
+  const [showEnvironments, setShowEnvironments] = useState(false);
   const [showRunDialog, setShowRunDialog] = useState(false);
+  const [executionProfiles, setExecutionProfiles] = useState<ExecutionProfileSummary[]>([]);
   const [selectedStepUid, setSelectedStepUid] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<StudioEdgeData | null>(null);
   const [breadcrumbs, setBreadcrumbs] = useState<LineageCrumb[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    void client.listExecutionProfiles().then(
+      (res) => { if (active) setExecutionProfiles(res.profiles); },
+      () => { if (active) setExecutionProfiles([]); },
+    );
+    return () => { active = false; };
+  }, [client]);
 
   const topCrumb = breadcrumbs.length > 0 ? breadcrumbs[breadcrumbs.length - 1] : undefined;
   const activeExecutionId = topCrumb ? topCrumb.executionId : selectedExecutionId;
@@ -117,39 +129,25 @@ export function StudioView({
   }, [selectedProgram?.program_id, selectedProgram?.version, selectedProgram?.coordinator_key]);
 
   useEffect(() => {
-    if (!selectedProgram?.latest_revision) {
-      setDrift(null);
-      return;
-    }
+    if (!selectedProgram?.latest_revision) { setDrift(null); return; }
     let active = true;
-    void client
-      .getDrift(selectedProgram.program_id, selectedProgram.latest_revision)
-      .then((report) => {
-        if (active) setDrift(report);
-      })
-      .catch(() => {
-        if (active) setDrift(null);
-      });
-    return () => {
-      active = false;
-    };
+    void client.getDrift(selectedProgram.program_id, selectedProgram.latest_revision).then(
+      (report) => { if (active) setDrift(report); },
+      () => { if (active) setDrift(null); },
+    );
+    return () => { active = false; };
   }, [client, selectedProgram?.program_id, selectedProgram?.latest_revision, selectedProgram?.version]);
 
   useEffect(() => {
-    setBreadcrumbs([]);
-    setSelectedStepUid(null);
-    setSelectedEdge(null);
+    setBreadcrumbs([]); setSelectedStepUid(null); setSelectedEdge(null);
   }, [selectedExecutionId]);
 
-  const updateGraph = useCallback(
-    (next: GraphDraft) => {
-      if (mode === "live" || jsonError !== null) return;
-      setGraph(next);
-      setJsonText(JSON.stringify(serializeGraphDraft(next), null, 2));
-      setDirty(true);
-    },
-    [mode, jsonError],
-  );
+  const updateGraph = useCallback((next: GraphDraft) => {
+    if (mode === "live" || jsonError !== null) return;
+    setGraph(next);
+    setJsonText(JSON.stringify(serializeGraphDraft(next), null, 2));
+    setDirty(true);
+  }, [mode, jsonError]);
 
   const handleCreateGraphProgram = async (): Promise<void> => {
     const created = await client.createProgram({
@@ -168,21 +166,17 @@ export function StudioView({
       setStatusBanner("Fix JSON Draft validation errors before saving");
       return;
     }
-    setSaving(true);
-    setStatusBanner(null);
+    setSaving(true); setStatusBanner(null);
     try {
       await client.updateProgram(selectedProgram.program_id, {
-        config: serializeGraphDraft(graph),
-        expected_version: selectedProgram.version,
+        config: serializeGraphDraft(graph), expected_version: selectedProgram.version,
       });
       setDirty(false);
       await onRefreshAll();
       setStatusBanner("Draft saved");
     } catch (err) {
       setStatusBanner(err instanceof Error ? err.message : "Save failed");
-    } finally {
-      setSaving(false);
-    }
+    } finally { setSaving(false); }
   };
 
   const handlePublish = async (republish: boolean): Promise<void> => {
@@ -195,8 +189,7 @@ export function StudioView({
     try {
       if (dirty && isGraphProgram && graph !== null) {
         await client.updateProgram(selectedProgram.program_id, {
-          config: serializeGraphDraft(graph),
-          expected_version: selectedProgram.version,
+          config: serializeGraphDraft(graph), expected_version: selectedProgram.version,
         });
         setDirty(false);
       }
@@ -242,12 +235,19 @@ export function StudioView({
         dirty={dirty}
         saving={saving}
         hasJsonError={jsonError !== null || (isGraphProgram && graph === null)}
+        environmentCount={Object.keys(graph?.environments ?? {}).length}
+        showEnvironments={showEnvironments}
         drift={drift}
         onSelectProgram={onSelectProgram}
         onSelectExecution={onSelectExecution}
         onCreateGraphProgram={() => void handleCreateGraphProgram()}
         onModeChange={onModeChange}
         onToggleAddStep={() => setShowAddStep((v) => !v)}
+        onToggleEnvironments={() => {
+          setSelectedStepUid(null);
+          setSelectedEdge(null);
+          setShowEnvironments((v) => !v);
+        }}
         onAutoLayout={() => {
           if (graph !== null && jsonError === null) {
             updateGraph(applyNodePositions(graph, computeDagreLayout(graph)));
@@ -338,18 +338,21 @@ export function StudioView({
           />
         )}
 
-        {displayedGraph && (selectedStep || selectedEdge) && mode !== "json" && (
+        {displayedGraph && (selectedStep || selectedEdge || showEnvironments) && mode !== "json" && (
           <StudioInspectorAside
             graph={displayedGraph}
             selectedStep={selectedStep}
             selectedEdge={selectedEdge}
+            showEnvironments={showEnvironments}
             callables={callables}
             programs={programs}
+            executionProfiles={executionProfiles}
             mode={mode}
             live={live}
             onChangeGraph={mode === "live" ? () => {} : updateGraph}
             onClearStep={() => setSelectedStepUid(null)}
             onClearEdge={() => setSelectedEdge(null)}
+            onCloseEnvironments={() => setShowEnvironments(false)}
             onResolveApproval={async (approvalId, tokenId, approved, reason) => {
               if (!activeExecutionId) return;
               await client.resolveExecutionApproval(activeExecutionId, approvalId, {

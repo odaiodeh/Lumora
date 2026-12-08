@@ -177,3 +177,30 @@ class EgressProxyResponse(SdkModel):
     status_code: int = Field(strict=True, ge=100, le=599)
     headers: dict[str, str] = Field(default_factory=dict)
     body_b64: str = ""
+
+
+class PutBlobRequest(SdkModel):
+    """POST /internal/attempt-gateway/blobs/put request for Zero-Vault Claim-Check spill."""
+
+    payload_b64: str = Field(min_length=1)
+    media_type: str = Field(default="application/json", min_length=1)
+
+
+class PutBlobResponse(SdkModel):
+    """POST /internal/attempt-gateway/blobs/put response returning authoritative scrubbed ref."""
+
+    ref: str = Field(min_length=1)
+    sha256: str = Field(min_length=64, max_length=64)
+    size_bytes: int = Field(ge=0)
+
+
+class GetBlobRequest(SdkModel):
+    """POST /internal/attempt-gateway/blobs/get request for Zero-Vault Claim-Check hydration."""
+
+    ref: str = Field(min_length=1)
+
+
+class GetBlobResponse(SdkModel):
+    """POST /internal/attempt-gateway/blobs/get response carrying scoped blob bytes."""
+
+    payload_b64: str = Field(min_length=1)

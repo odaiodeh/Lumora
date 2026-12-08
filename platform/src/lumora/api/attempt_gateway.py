@@ -33,8 +33,12 @@ from lumora.executions.gateway import (
     GatewayPolicyDeniedError,
     GatewayResourceView,
     GatewayValidationError,
+    GetBlobRequest,
+    GetBlobResponse,
     MintOAuthTokenRequest,
     MintOAuthTokenResponse,
+    PutBlobRequest,
+    PutBlobResponse,
     RedeemSecretRequest,
     RedeemSecretResponse,
     RequestApprovalHttp,
@@ -248,5 +252,33 @@ async def record_attempt_budget_usage(
     response.headers["Cache-Control"] = "no-store"
     try:
         return await gateway.record_budget_usage(token, body)
+    except Exception as exc:
+        raise _translate_error(exc) from None
+
+
+@router.post("/blobs/put", response_model=PutBlobResponse)
+async def put_scoped_attempt_blob(
+    body: PutBlobRequest,
+    token: BearerToken,
+    gateway: GatewayDep,
+    response: Response,
+) -> PutBlobResponse:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await gateway.put_blob(token, body)
+    except Exception as exc:
+        raise _translate_error(exc) from None
+
+
+@router.post("/blobs/get", response_model=GetBlobResponse)
+async def get_scoped_attempt_blob(
+    body: GetBlobRequest,
+    token: BearerToken,
+    gateway: GatewayDep,
+    response: Response,
+) -> GetBlobResponse:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await gateway.get_blob(token, body)
     except Exception as exc:
         raise _translate_error(exc) from None

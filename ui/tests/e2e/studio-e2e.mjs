@@ -246,8 +246,33 @@ async function runE2E() {
     await page.getByRole("dialog", { name: "Command Palette" }).waitFor();
     await page.keyboard.press("Escape");
 
+    // 8. Program Environments, per-step Target Environment & two-way JSON Draft sync (M8)
+    await page.getByTestId("rail-studio").click();
+    await page.getByTestId("studio-mode-design").click();
+    await page.getByTestId("environments-panel-btn").click();
+    await page.getByTestId("program-environments-panel").waitFor();
+    await page.getByTestId("env-name-input").fill("sandbox_ws");
+    await page.getByTestId("env-profile-select").selectOption("k8s-sandbox");
+    await page.getByTestId("add-env-btn").click();
+    await page.getByTestId("declared-env-sandbox_ws").waitFor();
+
+    await page.getByTestId("callstep-node-echo_1").click();
+    await page.getByTestId("step-env-select-echo_1").selectOption("sandbox_ws");
+    await page.getByTestId("step-env-badge-echo_1").waitFor();
+
+    await page.getByTestId("studio-mode-json").click();
+    const envJson = await page.getByTestId("json-draft-editor").inputValue();
+    assert.ok(envJson.includes('"sandbox_ws"'), "JSON Draft must include declared environment");
+    assert.ok(envJson.includes('"k8s-sandbox"'), "JSON Draft must include selected profile");
+    assert.ok(envJson.includes('"environment": "sandbox_ws"'), "JSON Draft must include step environment");
+
+    await page.getByTestId("studio-mode-design").click();
+    await page.getByTestId("publish-program-btn").click();
+    await page.getByText("Published @r3").waitFor({ timeout: 5000 });
+    console.log("  [PASS] Journey 8: Program Environments, per-step target selector, JSON sync & Publish @r3");
+
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
-    console.log("ALL 7 LIVE HEADLESS CHROME E2E JOURNEYS PASSED (0 page errors).");
+    console.log("ALL 8 LIVE HEADLESS CHROME E2E JOURNEYS PASSED (0 page errors).");
   } finally {
     if (browser) await browser.close();
     server.kill("SIGTERM");

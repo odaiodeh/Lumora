@@ -2,6 +2,7 @@
 
 import os
 
+from cryptography.fernet import Fernet
 from pydantic import SecretStr
 from runengine.adapters.coordination.config import LocalHostConfig
 from runengine.invocation.config import ProcessRunnerConfig, ThreadRunnerConfig
@@ -13,10 +14,10 @@ def session_settings(database: str, redis_uri: str) -> PlatformSettings:
     return PlatformSettings(
         host=LocalHostConfig(),
         storage="mongo",
-        interactions="disabled",
         authentication="session",
         secret_key=SecretStr("native-cookie-fixture"),
-        mongo_uri=SecretStr(os.environ["LUMORA_TEST_MONGO_URI"]),
+        credential_encryption_key=SecretStr(Fernet.generate_key().decode()),
+        mongo_uri=SecretStr(os.environ.get("LUMORA_TEST_MONGO_URI", "mongodb://127.0.0.1:27017")),
         mongo_database=database,
         redis_uri=SecretStr(redis_uri),
         execution_profiles={

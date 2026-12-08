@@ -6,6 +6,22 @@ import { pinnedConnectionGrantSchema } from "./resources";
 export const executionPlacementSchema = z.enum(["trusted", "sandboxed"]);
 export type ExecutionPlacement = z.infer<typeof executionPlacementSchema>;
 
+export const executionProfileSummarySchema = z.object({
+  name: z.string().min(1),
+  runner_type: z.string().min(1),
+  placement: executionPlacementSchema,
+  is_default: z.boolean().default(false),
+  supports_retained_environments: z.boolean().default(false),
+  description: z.string().default(""),
+});
+export type ExecutionProfileSummary = z.infer<typeof executionProfileSummarySchema>;
+
+export const executionProfileListSchema = z.object({
+  default_profile: z.string().nullable().optional(),
+  profiles: z.array(executionProfileSummarySchema).default([]),
+});
+export type ExecutionProfileList = z.infer<typeof executionProfileListSchema>;
+
 export const budgetExhaustionModeSchema = z.enum(["fail_fast", "graceful"]);
 export type BudgetExhaustionMode = z.infer<typeof budgetExhaustionModeSchema>;
 

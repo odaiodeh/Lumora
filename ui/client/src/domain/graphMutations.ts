@@ -1,4 +1,4 @@
-import type { CallStep, GraphDraft, GraphRoute } from "../contracts";
+import type { CallStep, GraphDraft, GraphRoute, NamedEnvironmentSpec } from "../contracts";
 import { collectLogicalEdges, type NodePosition } from "./graphLayout";
 
 export interface GraphValidationIssue {
@@ -75,6 +75,29 @@ export function validateGraphSemantics(graph: GraphDraft): GraphValidationIssue[
         path: `edges.${edge.source}->${edge.target}`,
         message: "Edge references an unknown CallStep",
       });
+    }
+  }
+  const declaredEnvs = new Set(Object.keys(graph.environments ?? {}));
+  for (const step of graph.steps) {
+    if (step.binding.kind === "operation" && step.binding.environment) {
+      if (!declaredEnvs.has(step.binding.environment)) {
+        issues.push({
+          severity: "error",
+          path: `steps.${step.uid}.binding.environment`,
+          message: `Step '${step.uid}' targets undeclared environment '${step.binding.environment}'`,
+        });
+      }
+    }
+    if (step.binding.kind === "program") {
+      for (const [childEnv, parentEnv] of Object.entries(step.binding.environment_imports ?? {})) {
+        if (!declaredEnvs.has(parentEnv)) {
+          issues.push({
+            severity: "error",
+            path: `steps.${step.uid}.binding.environment_imports.${childEnv}`,
+            message: `Step '${step.uid}' imports undeclared parent environment '${parentEnv}'`,
+          });
+        }
+      }
     }
   }
   const loops = detectLoopBackEdges(graph);
@@ -263,4 +286,44 @@ export function applyNodePositions(
       viewport: graph.layout?.viewport ?? {},
     },
   };
+}
+
+export function mutateGraphSetEnvironment(
+  graph: GraphDraft,
+  name: string,
+  spec: NamedEnvironmentSpec,
+): GraphDraft {
+  return {
+    ...graph,
+    environments: {
+      ...(graph.environments ?? {}),
+      [name]: spec,
+    },
+  };
+}
+
+export function mutateGraphDeleteEnvironment(graph: GraphDraft, name: string): GraphDraft {
+  const nextEnvs = { ...(graph.environments ?? {}) };
+  delete nextEnvs[name];
+  const nextSteps = graph.steps.map((step) => {
+    if (step.binding.kind === "operation" && step.binding.environment === name) {
+      return { ...step, binding: { ...step.binding, environment: null } };
+    }
+    if (step.binding.kind === "program") {
+      const nextImports: Record<string, string> = {};
+      let changed = false;
+      for (const [childKey, parentKey] of Object.entries(step.binding.environment_imports ?? {})) {
+        if (parentKey === name) {
+          changed = true;
+        } else {
+          nextImports[childKey] = parentKey;
+        }
+      }
+      if (changed) {
+        return { ...step, binding: { ...step.binding, environment_imports: nextImports } };
+      }
+    }
+    return step;
+  });
+  return { ...graph, environments: nextEnvs, steps: nextSteps };
 }

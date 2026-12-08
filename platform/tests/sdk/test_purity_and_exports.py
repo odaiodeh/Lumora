@@ -64,6 +64,11 @@ EXPECTED_SDK_ALL = frozenset(
         "ExecutionFailure",
         "FailureKind",
         "Mediation",
+        "ImportedEnvironmentSpec",
+        "NamedEnvironmentKind",
+        "NamedEnvironmentSpec",
+        "OwnedEnvironmentSpec",
+        "validate_environment_name",
         # Keys & base model
         "SdkModel",
         "parse_versioned_key",

@@ -47,6 +47,7 @@ class ExecutionApprovalRecord(SdkModel):
     call_key: str = Field(min_length=1)
     attempt: int = Field(strict=True, ge=1)
     operation_key: str | None = None
+    slot_path: str | None = None
     approval_id: str = Field(min_length=1, max_length=128)
     status: Literal["pending", "decided", "expired"]
     request: ApprovalRequest
@@ -73,6 +74,7 @@ class ExecutionApprovalRecord(SdkModel):
             call_key=session.claims.call_key,
             attempt=session.claims.attempt,
             operation_key=session.operation_key,
+            slot_path=session.slot_path,
             approval_id=record.approval_id,
             status=status,
             request=record.request.model_copy(deep=True),
@@ -96,7 +98,13 @@ class AttemptStateStore(Protocol):
     async def has_active_session_for_root(self, root_execution_id: str) -> bool: ...
 
     async def list_active_tokens_for_execution(
-        self, execution_id: str, *, approval_id: str
+        self,
+        execution_id: str,
+        *,
+        approval_id: str,
+        admission_id: str | None = None,
+        tenant_id: str | None = None,
+        principal_id: str | None = None,
     ) -> tuple[str, ...]: ...
 
     async def list_active_sessions_for_scope(
@@ -110,6 +118,12 @@ class AttemptStateStore(Protocol):
         *,
         mark_terminal: bool = False,
     ) -> StoredAttemptSession | None: ...
+
+    async def close_lineage(self, *, execution_id: str, call_key: str) -> None: ...
+
+    async def find_active_token_for_lineage(
+        self, *, execution_id: str, call_key: str, attempt: int
+    ) -> str | None: ...
 
     async def record_sealed_taint(self, token_id: str, sealed_secret: str) -> None: ...
 
@@ -157,7 +171,13 @@ class AttemptStateStore(Protocol):
     async def list_approvals(self, token_id: str) -> tuple[StoredApprovalRecord, ...]: ...
 
     async def list_approvals_for_execution(
-        self, execution_id: str, *, pending_only: bool = False
+        self,
+        execution_id: str,
+        *,
+        pending_only: bool = False,
+        admission_id: str | None = None,
+        tenant_id: str | None = None,
+        principal_id: str | None = None,
     ) -> tuple[ExecutionApprovalRecord, ...]: ...
 
     async def next_topup_seq(self, token_id: str) -> int: ...

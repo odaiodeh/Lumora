@@ -31,12 +31,32 @@ export const retryPolicySchema = z.object({
 });
 export type RetryPolicy = z.infer<typeof retryPolicySchema>;
 
+export const ownedEnvironmentSpecSchema = z.object({
+  kind: z.literal("owned"),
+  profile: z.string().min(1),
+  description: z.string().default(""),
+});
+export type OwnedEnvironmentSpec = z.infer<typeof ownedEnvironmentSpecSchema>;
+
+export const importedEnvironmentSpecSchema = z.object({
+  kind: z.literal("imported"),
+  description: z.string().default(""),
+});
+export type ImportedEnvironmentSpec = z.infer<typeof importedEnvironmentSpecSchema>;
+
+export const namedEnvironmentSpecSchema = z.discriminatedUnion("kind", [
+  ownedEnvironmentSpecSchema,
+  importedEnvironmentSpecSchema,
+]);
+export type NamedEnvironmentSpec = z.infer<typeof namedEnvironmentSpecSchema>;
+
 export const operationBindingSchema = z.object({
   kind: z.literal("operation"),
   operation_key: z.string().min(1),
   operation_id: z.string().uuid().nullable().optional(),
   config: jsonObjectSchema.default({}),
   placement_profile: z.string().nullable().optional(),
+  environment: z.string().nullable().optional(),
   retry_policy: retryPolicySchema.optional(),
   approval_policy: approvalPolicySchema.optional(),
 });
@@ -124,6 +144,7 @@ export const graphDraftSchema = z.object({
   edges: z.array(graphEdgeSchema).default([]),
   routes: z.record(z.string(), graphRouteSchema).default({}),
   channels: z.array(stateChannelSchema).default([]),
+  environments: z.record(z.string(), namedEnvironmentSpecSchema).default({}),
   output_mapping: z.record(z.string(), z.string()).default({}),
   max_steps: z.number().int().min(1).max(2000).default(200),
   inline_value_threshold_bytes: z.number().int().min(256).default(32768),
@@ -163,6 +184,7 @@ export const pinnedOperationBindingSchema = z.object({
   adapter_key: z.string().nullable().optional(),
   required_host_ports: z.array(z.string()).default([]),
   placement_profile: z.string().nullable().optional(),
+  environment: z.string().nullable().optional(),
   resource_refs: z.array(z.string().uuid()).default([]),
 });
 export type PinnedOperationBinding = z.infer<typeof pinnedOperationBindingSchema>;
@@ -196,6 +218,7 @@ export const revisionManifestSchema = z.object({
   operation_bindings: z.array(pinnedOperationBindingSchema).default([]),
   program_bindings: z.array(pinnedProgramBindingSchema).default([]),
   resource_closure: z.array(pinnedResourceRefSchema).default([]),
+  environments: z.record(z.string(), namedEnvironmentSpecSchema).default({}),
   content_digest: z.string(),
 });
 export type RevisionManifest = z.infer<typeof revisionManifestSchema>;

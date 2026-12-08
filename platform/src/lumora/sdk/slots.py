@@ -25,6 +25,7 @@ from lumora.sdk.contracts import (
     is_contract,
 )
 from lumora.sdk.effects import Effects, Mediation
+from lumora.sdk.environments import validate_environment_name
 from lumora.sdk.keys import SdkModel, validate_identifier, validate_versioned_key
 
 
@@ -151,6 +152,7 @@ class OperationBinding(SdkModel):
     operation_id: UUID | None = None
     config: dict[str, JsonValue] = Field(default_factory=dict)
     placement_profile: str | None = None
+    environment: str | None = None
     retry_policy: RetryPolicy = Field(default_factory=RetryPolicy)
     approval_policy: ApprovalPolicy = ApprovalPolicy.NONE
 
@@ -159,6 +161,8 @@ class OperationBinding(SdkModel):
         validate_versioned_key(self.operation_key, kind="operation")
         if self.placement_profile is not None and not self.placement_profile.strip():
             raise ValueError("placement_profile must be non-empty when set")
+        if self.environment is not None:
+            validate_environment_name(self.environment)
         return self
 
 
@@ -195,8 +199,8 @@ class ProgramBinding(SdkModel):
                 )
             validate_versioned_key(self.inline_coordinator_key, kind="coordinator")
         for target_name, source_name in self.environment_imports.items():
-            if not target_name.strip() or not source_name.strip():
-                raise ValueError("environment_imports keys and values must be non-empty")
+            validate_environment_name(target_name)
+            validate_environment_name(source_name)
         return self
 
 

@@ -55,8 +55,8 @@ from lumora.executions.gateway import (
 from lumora.executions.gateway.adapters import (
     EGRESS_PROXY_HANDLE_PREFIX,
     ArtifactWorkflowCredentialAdapter,
-    MongoAttemptStateStore,
 )
+from lumora.executions.gateway.adapters.mongo_store import MongoAttemptStateStore
 from lumora.executions.gateway.adapters.run_engine_envelope import (
     AttemptDispatchRegistration,
     LumoraAttemptEnvelopeProvider,

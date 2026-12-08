@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Mapping
 
 from pydantic import JsonValue
 
@@ -9,7 +10,6 @@ from lumora.admissions.models import AdmissionRecord, AdmitExecutionRequest
 from lumora.catalog import (
     Catalog,
     InstalledPluginRecord,
-    OperationDescriptor,
     UnknownDescriptorError,
 )
 from lumora.operations.mediation import ExecutionPlacement
@@ -20,7 +20,12 @@ from lumora.policy.errors import (
     PolicyDeniedError,
     TrustTierPolicyDeniedError,
 )
-from lumora.policy.models import PolicyConfig, PolicyDecision
+from lumora.policy.models import (
+    PolicyConfig,
+    PolicyDecision,
+    ProfilePlacementLookup,
+    resolve_effective_binding_placement,
+)
 from lumora.programs.revisions.manifest import (
     PinnedOperationBinding,
     PinnedResourceRef,
@@ -44,21 +49,6 @@ def _matches_namespace(key: str, namespace: str) -> bool:
     return base == namespace or base.startswith(namespace + ".")
 
 
-def _effective_publish_placement(
-    binding: PinnedOperationBinding,
-    desc: OperationDescriptor,
-) -> ExecutionPlacement:
-    if binding.placement_profile == "sandboxed":
-        return ExecutionPlacement.SANDBOXED
-    if binding.placement_profile is None and (
-        desc.mediation is Mediation.NONE
-        or binding.mediation is Mediation.NONE
-        or desc.trust_tier is TrustTier.UNTRUSTED_SANDBOX
-    ):
-        return ExecutionPlacement.SANDBOXED
-    return ExecutionPlacement.TRUSTED
-
-
 class AdmissionPolicy:
     """Fail-closed policy evaluator for Publish, Admission, and JIT AttemptToken minting."""
 
@@ -67,14 +57,20 @@ class AdmissionPolicy:
         catalog: Catalog,
         *,
         config: PolicyConfig | None = None,
+        profile_lookup: ProfilePlacementLookup | None = None,
     ) -> None:
         self._catalog = catalog
         self._config = config or PolicyConfig()
+        self._profile_lookup = profile_lookup
         self._privileged_host_ports = frozenset(self._config.privileged_host_ports)
 
     @property
     def config(self) -> PolicyConfig:
         return self._config
+
+    @property
+    def profile_lookup(self) -> ProfilePlacementLookup | None:
+        return self._profile_lookup
 
     @property
     def privileged_host_ports(self) -> frozenset[str]:
@@ -340,12 +336,12 @@ class AdmissionPolicy:
                 raise PolicyDeniedError(
                     f"Operation {op_binding.operation_key!r} is missing from catalog"
                 ) from None
-            eff_placement = _effective_publish_placement(op_binding, desc)
+            eff_placement = resolve_effective_binding_placement(
+                op_binding, desc, manifest=manifest,
+                profile_lookup=self._profile_lookup, default_placement=None,
+            )
             self._check_operation_binding(
-                op_binding,
-                placement=eff_placement,
-                ns_rules=ns_rules,
-                iso_rules=iso_rules,
+                op_binding, placement=eff_placement, ns_rules=ns_rules, iso_rules=iso_rules,
             )
             for rid in op_binding.resource_refs:
                 resource_placements.setdefault(str(rid), set()).add(eff_placement)
@@ -356,20 +352,49 @@ class AdmissionPolicy:
             }
             for placement in sorted(placements, key=lambda p: p.value):
                 self._check_resources(
-                    (res,),
-                    placement=placement,
-                    ns_rules=ns_rules,
-                    iso_rules=iso_rules,
+                    (res,), placement=placement, ns_rules=ns_rules, iso_rules=iso_rules,
                 )
         return self._allow_decision()
 
+    def _check_runtime_bindings(
+        self, *, manifest: RevisionManifest, operations: tuple[PinnedOperationBinding, ...],
+        resources: tuple[PinnedResourceRef, ...], placement: ExecutionPlacement,
+        ns_rules: dict[str, frozenset[str]], iso_rules: tuple[IsolateHostPorts, ...],
+        operation_placements: Mapping[str, ExecutionPlacement] | None = None,
+    ) -> None:
+        resolved_by_res: dict[str, set[ExecutionPlacement]] = {}
+        for op_binding in operations:
+            if operation_placements and op_binding.slot_path in operation_placements:
+                eff_place = operation_placements[op_binding.slot_path]
+            else:
+                try:
+                    desc = self._catalog.operation(op_binding.operation_key)
+                except UnknownDescriptorError:
+                    desc = None
+                eff_place = (
+                    resolve_effective_binding_placement(
+                        op_binding, desc, manifest=manifest,
+                        profile_lookup=self._profile_lookup, default_placement=placement,
+                    )
+                    if desc is not None else placement
+                )
+            self._check_operation_binding(
+                op_binding, placement=eff_place, ns_rules=ns_rules, iso_rules=iso_rules,
+            )
+            for rid in op_binding.resource_refs:
+                resolved_by_res.setdefault(str(rid), set()).add(eff_place)
+        for res in resources:
+            for res_place in sorted(
+                resolved_by_res.get(str(res.resource_id)) or {placement}, key=lambda p: p.value
+            ):
+                self._check_resources(
+                    (res,), placement=res_place, ns_rules=ns_rules, iso_rules=iso_rules,
+                )
+
     def check_admission(
-        self,
-        *,
-        request: AdmitExecutionRequest,
-        manifest: RevisionManifest,
-        operations: tuple[PinnedOperationBinding, ...],
-        resources: tuple[PinnedResourceRef, ...],
+        self, *, request: AdmitExecutionRequest, manifest: RevisionManifest,
+        operations: tuple[PinnedOperationBinding, ...], resources: tuple[PinnedResourceRef, ...],
+        operation_placements: Mapping[str, ExecutionPlacement] | None = None,
     ) -> PolicyDecision:
         """Evaluate AdmissionPolicy at AdmitExecution time (S-01, S-02)."""
         ns_rules = self._effective_namespace_issuers()
@@ -377,63 +402,42 @@ class AdmissionPolicy:
         self._check_coordinator_key(
             manifest.coordinator_key, ns_rules=ns_rules, placement=request.placement
         )
-        for op_binding in operations:
-            self._check_operation_binding(
-                op_binding,
-                placement=request.placement,
-                ns_rules=ns_rules,
-                iso_rules=iso_rules,
-            )
-        self._check_resources(
-            resources,
-            placement=request.placement,
-            ns_rules=ns_rules,
-            iso_rules=iso_rules,
+        self._check_runtime_bindings(
+            manifest=manifest, operations=operations, resources=resources,
+            placement=request.placement, ns_rules=ns_rules, iso_rules=iso_rules,
+            operation_placements=operation_placements,
         )
         conn_token_key = get_host_port_metadata(ConnectionTokenPort).key
         has_oauth = any(
-            conn_token_key in self._catalog.resource(r.type_key).host_ports
-            for r in resources
+            conn_token_key in self._catalog.resource(r.type_key).host_ports for r in resources
         )
         self._check_remote_connection_policy(
-            remote_execution=request.remote_execution,
-            has_connection_resources=has_oauth,
+            remote_execution=request.remote_execution, has_connection_resources=has_oauth,
         )
         return self._allow_decision()
 
     def check_attempt(
-        self,
-        *,
-        record: AdmissionRecord,
-        manifest: RevisionManifest,
-        operations: tuple[PinnedOperationBinding, ...],
-        resources: tuple[PinnedResourceRef, ...],
+        self, *, record: AdmissionRecord, manifest: RevisionManifest,
+        operations: tuple[PinnedOperationBinding, ...], resources: tuple[PinnedResourceRef, ...],
         coordinator_keys: tuple[str, ...] = (),
+        operation_placements: Mapping[str, ExecutionPlacement] | None = None,
+        remote_target: bool = False,
     ) -> PolicyDecision:
         """Re-evaluate AdmissionPolicy JIT at AttemptToken minting against persisted records."""
         ns_rules = self._effective_namespace_issuers()
         iso_rules = self._host_port_isolation_rules()
-        all_coords = coordinator_keys or (manifest.coordinator_key,)
-        for coord_key in all_coords:
-            self._check_coordinator_key(
-                coord_key, ns_rules=ns_rules, placement=record.placement
-            )
-        self._check_remote_connection_policy(
-            remote_execution=record.remote_execution,
-            has_connection_resources=bool(record.grants),
+        for coord_key in coordinator_keys or (manifest.coordinator_key,):
+            self._check_coordinator_key(coord_key, ns_rules=ns_rules, placement=record.placement)
+        effective_remote = record.remote_execution or remote_target or (
+            record.placement is ExecutionPlacement.SANDBOXED
         )
-        for op_binding in operations:
-            self._check_operation_binding(
-                op_binding,
-                placement=record.placement,
-                ns_rules=ns_rules,
-                iso_rules=iso_rules,
-            )
-        self._check_resources(
-            resources,
-            placement=record.placement,
-            ns_rules=ns_rules,
-            iso_rules=iso_rules,
+        self._check_remote_connection_policy(
+            remote_execution=effective_remote, has_connection_resources=bool(record.grants),
+        )
+        self._check_runtime_bindings(
+            manifest=manifest, operations=operations, resources=resources,
+            placement=record.placement, ns_rules=ns_rules, iso_rules=iso_rules,
+            operation_placements=operation_placements,
         )
         return self._allow_decision()
 

@@ -137,6 +137,14 @@ V4_PRODUCTION_ROOTS = (
     "lumora/admissions",
     "lumora/policy",
     "lumora/executions/gateway",
+    "lumora/bootstrap/program_launcher.py",
+    "lumora/bootstrap/admitted_coordinator.py",
+    "lumora/bootstrap/admitted_reconcile.py",
+    "lumora/bootstrap/worker.py",
+    "lumora/bootstrap/worker_activities.py",
+    "lumora/bootstrap/worker_support_activities.py",
+    "lumora/bootstrap/worker_context.py",
+    "lumora/bootstrap/workflow_adapters.py",
     "plugins",
 )
 V4_NO_GLOBAL_STATE_ROOTS = (
@@ -411,7 +419,8 @@ def test_v4_production_code_hygiene_and_anti_slop_limits():
         root = SOURCE_ROOT / rel_root
         if not root.exists():
             continue
-        for path in sorted(root.rglob("*.py")):
+        paths = [root] if root.is_file() else sorted(root.rglob("*.py"))
+        for path in paths:
             rel = path.relative_to(REPO_ROOT).as_posix()
             text = path.read_text()
             lines = text.splitlines()
@@ -478,7 +487,8 @@ def test_v4_plugins_are_registered_and_free_of_mutable_globals():
         root = SOURCE_ROOT / rel_root
         if not root.exists():
             continue
-        for path in sorted(root.rglob("*.py")):
+        paths = [root] if root.is_file() else sorted(root.rglob("*.py"))
+        for path in paths:
             rel = path.relative_to(REPO_ROOT).as_posix()
             tree = ast.parse(path.read_text(), filename=rel)
             for node in tree.body:
@@ -512,7 +522,8 @@ def test_v4_no_cross_object_private_attr_poking():
         root = SOURCE_ROOT / rel_root
         if not root.exists():
             continue
-        for path in sorted(root.rglob("*.py")):
+        paths = [root] if root.is_file() else sorted(root.rglob("*.py"))
+        for path in paths:
             rel = path.relative_to(REPO_ROOT).as_posix()
             if rel in exempt_rel_paths:
                 continue
@@ -653,7 +664,8 @@ def test_v4_no_dead_modules_or_unused_private_symbols():
         root = SOURCE_ROOT / rel_root
         if not root.exists():
             continue
-        for path in sorted(root.rglob("*.py")):
+        paths = [root] if root.is_file() else sorted(root.rglob("*.py"))
+        for path in paths:
             if path.name == "__init__.py":
                 continue
             rel = path.relative_to(REPO_ROOT).as_posix()

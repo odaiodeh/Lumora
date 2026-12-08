@@ -64,6 +64,10 @@ class WorkLimitExceeded(Exception):
         super().__init__(f"Execution-tree work limit exceeded: {dimension}")
         self.dimension = dimension
 
+    @property
+    def details(self) -> dict[str, str]:
+        return {"dimension": self.dimension.value}
+
 
 class WorkUsage(Model):
     budget: WorkBudget

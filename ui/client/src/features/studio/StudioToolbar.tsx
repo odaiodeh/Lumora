@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Box,
   CheckCircle2,
   Code2,
   GitBranch,
@@ -26,12 +27,15 @@ interface StudioToolbarProps {
   dirty: boolean;
   saving: boolean;
   hasJsonError: boolean;
+  environmentCount: number;
+  showEnvironments: boolean;
   drift: DriftReport | null;
   onSelectProgram: (programId: string) => void;
   onSelectExecution: (executionId: string) => void;
   onCreateGraphProgram: () => void;
   onModeChange: (mode: StudioMode) => void;
   onToggleAddStep: () => void;
+  onToggleEnvironments: () => void;
   onAutoLayout: () => void;
   onSave: () => void;
   onPublish: () => void;
@@ -49,12 +53,15 @@ export function StudioToolbar({
   dirty,
   saving,
   hasJsonError,
+  environmentCount,
+  showEnvironments,
   drift,
   onSelectProgram,
   onSelectExecution,
   onCreateGraphProgram,
   onModeChange,
   onToggleAddStep,
+  onToggleEnvironments,
   onAutoLayout,
   onSave,
   onPublish,
@@ -166,6 +173,20 @@ export function StudioToolbar({
             >
               <Plus className="h-3.5 w-3.5" />
               Add Step
+            </button>
+            <button
+              type="button"
+              data-testid="environments-panel-btn"
+              disabled={hasJsonError}
+              onClick={onToggleEnvironments}
+              className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs disabled:opacity-40 ${
+                showEnvironments
+                  ? "border-primary/50 bg-primary/15 text-primary"
+                  : "border-border text-foreground hover:bg-accent"
+              }`}
+            >
+              <Box className="h-3.5 w-3.5" />
+              Envs ({environmentCount})
             </button>
             <button
               type="button"

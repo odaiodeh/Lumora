@@ -60,15 +60,13 @@ async def test_artifact_bytes_and_metadata_survive_real_api_restart_and_enforce_
         assert (await http.get(f"/api/artifacts/{identifier}/content")).status_code == 404
 
 
-async def test_artifact_http_admission_integrity_and_conflicts_are_safe(platform, tmp_path):
+async def test_artifact_http_admission_integrity_and_conflicts_are_safe(tmp_path):
     async def authenticate(request):
-        return platform.owner
+        return Identity.user("owner")
 
     root = tmp_path / "objects"
     app = create_app(
-        platform.programs,
-        platform.executions,
-        authenticate,
+        authenticate=authenticate,
         artifacts=ArtifactService(FileArtifactRepository(root), max_bytes=9),
     )
     async with httpx.AsyncClient(

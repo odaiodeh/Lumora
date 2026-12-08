@@ -1,5 +1,6 @@
 """Zero-Vault HTTP transport client for /internal/attempt-gateway/* (DP9, S-05)."""
 
+import base64
 import secrets
 from collections.abc import Mapping
 from typing import Any
@@ -21,8 +22,12 @@ from lumora.executions.gateway.models import (
     EmitEventsRequest,
     GatewayEventItem,
     GatewayResourceView,
+    GetBlobRequest,
+    GetBlobResponse,
     MintOAuthTokenRequest,
     MintOAuthTokenResponse,
+    PutBlobRequest,
+    PutBlobResponse,
     RedeemSecretRequest,
     RedeemSecretResponse,
     RequestApprovalHttp,
@@ -49,6 +54,7 @@ class GatewayHttpClient:
             base_url=envelope.gateway_url.rstrip("/"),
             headers={"Authorization": f"Bearer {token}"},
             timeout=timeout_seconds,
+            limits=httpx.Limits(max_keepalive_connections=0),
             transport=transport,
             follow_redirects=False,
         )
@@ -77,8 +83,9 @@ class GatewayHttpClient:
         try:
             resp = await self._client.request(method, path, json=json_body, params=params)
         except httpx.HTTPError as exc:
+            detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
             raise GatewayError(
-                f"AttemptGateway transport failure on {method} {path}: {exc}"
+                f"AttemptGateway transport failure on {method} {path}: {detail}"
             ) from exc
         if resp.status_code >= 400:
             detail = resp.text
@@ -184,3 +191,23 @@ class GatewayHttpClient:
             params={"after_seq": after_seq, "wait_seconds": wait_seconds, "limit": limit},
         )
         return ControlPollResponse.model_validate(data)
+
+    async def put_blob(
+        self, payload: bytes, media_type: str = "application/json"
+    ) -> PutBlobResponse:
+        req = PutBlobRequest(
+            payload_b64=base64.b64encode(payload).decode("ascii"),
+            media_type=media_type,
+        )
+        data = await self._request_json(
+            "POST", "/internal/attempt-gateway/blobs/put", json_body=req.model_dump(mode="json")
+        )
+        return PutBlobResponse.model_validate(data)
+
+    async def get_blob(self, ref: str) -> bytes:
+        req = GetBlobRequest(ref=ref)
+        data = await self._request_json(
+            "POST", "/internal/attempt-gateway/blobs/get", json_body=req.model_dump(mode="json")
+        )
+        resp = GetBlobResponse.model_validate(data)
+        return base64.b64decode(resp.payload_b64.encode("ascii"))

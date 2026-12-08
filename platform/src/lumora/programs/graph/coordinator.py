@@ -141,7 +141,10 @@ async def _execute_frontier_step(
     runtime: ProgramRuntime,
 ) -> tuple[str, str, JsonValue]:
     occ_key = f"{step.uid}#{visit}"
-    step_input = await state.resolve_mapping(step.input_mapping, runtime)
+    defer_refs = bool(getattr(runtime, "deferred_blob_hydration", False))
+    step_input = await state.resolve_mapping(
+        step.input_mapping, runtime, preserve_blob_refs=defer_refs
+    )
     options = ProgramCallOptions(
         call_key=occ_key,
         occurrence_key=occ_key,
@@ -233,8 +236,11 @@ class GraphCoordinator:
 
             tracker.promote_ready_joins()
 
+        defer_refs = bool(getattr(runtime, "deferred_blob_hydration", False))
         final_output = (
-            await state.resolve_mapping(cfg.output_mapping, runtime)
+            await state.resolve_mapping(
+                cfg.output_mapping, runtime, preserve_blob_refs=defer_refs
+            )
             if cfg.output_mapping
             else state.results_snapshot
         )

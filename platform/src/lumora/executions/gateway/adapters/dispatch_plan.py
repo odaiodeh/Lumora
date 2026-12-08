@@ -11,6 +11,7 @@ from runengine.invocation.envelope import AttemptOrigin
 from runengine.invocation.models import InvocationRequest
 
 from lumora.admissions.models import AdmissionRecord
+from lumora.catalog import Catalog
 from lumora.executions.gateway.adapters.run_engine_envelope import (
     AttemptDispatchKey,
     AttemptDispatchRegistration,
@@ -20,8 +21,9 @@ from lumora.executions.gateway.errors import (
     GatewayPolicyDeniedError,
     GatewayValidationError,
 )
+from lumora.programs.revisions.bindings import IndexedOperationSlot, index_coordinator_bindings
 from lumora.programs.revisions.manifest import RevisionManifest
-from lumora.sdk import ApprovalPolicy, BudgetReport, Effects
+from lumora.sdk import ApprovalPolicy, BudgetReport, DispatchPhase, Effects
 
 
 class RemoteDispatchResult(BaseModel):
@@ -35,6 +37,8 @@ class RemoteDispatchResult(BaseModel):
     succeeded: bool
     output: JsonValue = None
     error_message: str | None = None
+    dispatch_phase: DispatchPhase = DispatchPhase.DISPATCHED
+    retryable: bool = False
     usage: tuple[BudgetReport, ...] = ()
     settled_cost_microusd: int = Field(default=0, strict=True, ge=0)
     settled_tokens: int = Field(default=0, strict=True, ge=0)
@@ -82,27 +86,61 @@ def _extract_step_binding(
     )
 
 
-def resolve_pinned_step(
+def _select_indexed_slot(
+    operations: Mapping[str, IndexedOperationSlot],
+    *,
+    slot_path: str | None,
+    operation_key: str | None,
+) -> IndexedOperationSlot:
+    if slot_path is not None:
+        chosen = operations.get(slot_path) or operations.get(f"{slot_path}.binding")
+        if chosen is None:
+            raise GatewayAccessDeniedError(
+                f"Operation slot {slot_path!r} is not pinned in admitted RevisionManifest"
+            )
+        if operation_key is not None and chosen.operation_key != operation_key:
+            raise GatewayValidationError(
+                f"slot_path {slot_path!r} binds {chosen.operation_key!r}, not {operation_key!r}"
+            )
+        return chosen
+    if operation_key is not None:
+        matches = [slot for slot in operations.values() if slot.operation_key == operation_key]
+        if len(matches) == 1:
+            return matches[0]
+        if not matches:
+            raise GatewayAccessDeniedError(
+                f"Operation {operation_key!r} is not pinned in admitted RevisionManifest"
+            )
+        raise GatewayValidationError(
+            f"Operation {operation_key!r} is ambiguous; supply explicit slot_path"
+        )
+    if len(operations) == 1:
+        return next(iter(operations.values()))
+    raise GatewayValidationError(
+        "Remote dispatch requires explicit slot_path or operation_key matching the pinned revision"
+    )
+
+
+def _resolve_step_without_catalog(
     *,
     program_config: Mapping[str, JsonValue],
     manifest: RevisionManifest,
     slot_path: str | None,
     operation_key: str | None,
-) -> tuple[str, str, dict[str, JsonValue]]:
-    """Resolve authoritative published (slot_path, operation_key, config); forbid overrides."""
+) -> tuple[str, str, dict[str, JsonValue], ApprovalPolicy]:
     manifest_ops = {op.slot_path: op for op in manifest.operation_bindings}
     raw_steps = program_config.get("steps")
     if isinstance(raw_steps, list):
         for idx, step in enumerate(raw_steps):
             if not isinstance(step, Mapping):
                 continue
-            step_op, step_cfg, approval_policy = _extract_step_binding(step)
+            step_op, step_cfg, approval_raw = _extract_step_binding(step)
             if step_op is None:
                 continue
-            canonical_slot = f"steps[{idx}].binding"
-            if canonical_slot not in manifest_ops and f"steps[{idx}]" in manifest_ops:
-                canonical_slot = f"steps[{idx}]"
-            step_slots = {f"steps[{idx}]", f"steps[{idx}].binding", canonical_slot}
+            canonical = f"steps[{idx}].binding"
+            if canonical not in manifest_ops and f"steps[{idx}]" in manifest_ops:
+                canonical = f"steps[{idx}]"
+            step_slots = {f"steps[{idx}]", f"steps[{idx}].binding", canonical}
             matched = (slot_path is not None and slot_path in step_slots) or (
                 slot_path is None and operation_key is not None and step_op == operation_key
             )
@@ -111,31 +149,58 @@ def resolve_pinned_step(
                     raise GatewayValidationError(
                         f"slot_path {slot_path!r} binds {step_op!r}, not {operation_key!r}"
                     )
-                pinned_op = manifest_ops.get(canonical_slot)
-                policy_val = (
-                    approval_policy.lower() if approval_policy else ApprovalPolicy.NONE.value
-                )
+                policy_val = approval_raw.lower() if approval_raw else ApprovalPolicy.NONE.value
                 try:
                     resolved_policy = ApprovalPolicy(policy_val)
                 except ValueError:
                     resolved_policy = ApprovalPolicy.REQUIRED
-                eff_effects = pinned_op.effects if pinned_op is not None else Effects.UNSAFE
-                if resolved_policy.requires_approval(eff_effects):
-                    raise GatewayPolicyDeniedError(
-                        f"Step {canonical_slot!r} requires approval ({policy_val}) via "
-                        "ProgramRuntime; direct remote dispatch is denied"
-                    )
-                return canonical_slot, step_op, dict(step_cfg)
-    if len(manifest.operation_bindings) == 1:
-        only = manifest.operation_bindings[0]
-        if operation_key is not None and only.operation_key != operation_key:
-            raise GatewayAccessDeniedError(
-                f"Operation {operation_key!r} is not pinned in admitted RevisionManifest"
-            )
-        return only.slot_path, only.operation_key, {}
+                return canonical, step_op, dict(step_cfg), resolved_policy
     raise GatewayValidationError(
         "Remote dispatch requires explicit slot_path or operation_key matching the pinned revision"
     )
+
+
+def resolve_pinned_step(
+    *,
+    program_config: Mapping[str, JsonValue],
+    manifest: RevisionManifest,
+    slot_path: str | None,
+    operation_key: str | None,
+    catalog: Catalog | None = None,
+    coordinator_key: str | None = None,
+    approval_granted: bool = False,
+    enforce_approval: bool = True,
+) -> tuple[str, str, dict[str, JsonValue], bool, ApprovalPolicy]:
+    """Resolve authoritative published (slot, op_key, config, requires_approval, policy)."""
+    manifest_ops = {op.slot_path: op for op in manifest.operation_bindings}
+    eff_coord = coordinator_key or manifest.coordinator_key
+    if catalog is not None:
+        indexed = index_coordinator_bindings(catalog, eff_coord, program_config)
+        chosen = _select_indexed_slot(
+            indexed.operations, slot_path=slot_path, operation_key=operation_key
+        )
+        canonical_slot = chosen.qualified_slot
+        resolved_op = chosen.operation_key
+        resolved_cfg = dict(chosen.config)
+        resolved_policy = chosen.approval_policy
+    else:
+        canonical_slot, resolved_op, resolved_cfg, resolved_policy = (
+            _resolve_step_without_catalog(
+                program_config=program_config,
+                manifest=manifest,
+                slot_path=slot_path,
+                operation_key=operation_key,
+            )
+        )
+    pinned_op = manifest_ops.get(canonical_slot)
+    eff_effects = pinned_op.effects if pinned_op is not None else Effects.UNSAFE
+    requires_approval = resolved_policy.requires_approval(eff_effects)
+    if enforce_approval and requires_approval and not approval_granted:
+        raise GatewayPolicyDeniedError(
+            f"Step {canonical_slot!r} requires approval ({resolved_policy.value}) via "
+            "AttemptGateway; unapproved remote dispatch is denied"
+        )
+    return canonical_slot, resolved_op, resolved_cfg, requires_approval, resolved_policy
 
 
 def build_dispatch_inputs(
@@ -150,20 +215,31 @@ def build_dispatch_inputs(
     resolved_cfg: Mapping[str, JsonValue],
     input_data: Mapping[str, JsonValue] | None,
     gateway_url: str | None,
+    execution_id: str | None = None,
+    budget_scope_ids: tuple[str, ...] | None = None,
+    reconcile_of_call_key: str | None = None,
+    effective_placement: str | None = None,
+    remote_target: bool = False,
 ) -> tuple[AttemptDispatchKey, AttemptDispatchRegistration, AttemptOrigin, InvocationRequest]:
+    eff_exec_id = execution_id or record.execution_id
     deadline_ms = record.budget.deadline_epoch_ms if record.budget is not None else None
     dispatch_key = AttemptDispatchKey(
         namespace=namespace,
-        workflow_id=f"{record.execution_id}:{call_key}",
-        run_id=f"{record.execution_id}:{call_key}:{attempt}:{secrets.token_hex(6)}",
+        workflow_id=f"{eff_exec_id}:{call_key}",
+        run_id=f"{eff_exec_id}:{call_key}:{attempt}:{secrets.token_hex(6)}",
         generation=str(attempt),
     )
     reg = AttemptDispatchRegistration(
-        execution_id=record.execution_id,
+        execution_id=eff_exec_id,
+        admission_id=record.execution_id,
         call_key=call_key,
         slot_path=resolved_slot,
         operation_key=resolved_op,
         lumora_attempt=attempt,
+        budget_scope_ids=budget_scope_ids,
+        reconcile_of_call_key=reconcile_of_call_key,
+        effective_placement=effective_placement,
+        remote_target=remote_target,
         deadline_epoch_ms=deadline_ms,
         gateway_url=gateway_url,
     )

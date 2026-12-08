@@ -12,6 +12,7 @@ import type {
   ExecutionBudgetSpec,
   ExecutionEventPage,
   ExecutionPlacement,
+  ExecutionProfileList,
   JsonObject,
   JsonValue,
   OAuthAppView,
@@ -239,10 +240,15 @@ export interface SubscriptionPort {
   ): Promise<TriggerDispatchResult>;
 }
 
+export interface ExecutionProfilePort {
+  listExecutionProfiles(): Promise<ExecutionProfileList>;
+}
+
 export type ControlPlanePort = CatalogPort &
   ResourcePort &
   ProgramPort &
   ConnectionPort &
   AdmissionPort &
   ReviewPort &
-  SubscriptionPort;
+  SubscriptionPort &
+  ExecutionProfilePort;

@@ -187,6 +187,21 @@ export default async function verifyContracts(): Promise<void> {
         201,
       );
     }
+    if (url.endsWith("/api/execution-profiles") && method === "GET") {
+      return jsonResponse({
+        default_profile: "k8s-sandbox",
+        profiles: [
+          {
+            name: "k8s-sandbox",
+            runner_type: "k8s",
+            placement: "sandboxed",
+            is_default: true,
+            supports_retained_environments: true,
+            description: "Kubernetes sandboxed runner",
+          },
+        ],
+      });
+    }
     return jsonResponse({ detail: `Unhandled ${method} ${url}` }, 404);
   };
 
@@ -235,6 +250,10 @@ export default async function verifyContracts(): Promise<void> {
     config: {},
   });
   assert.equal(prog.program_id, sampleUuid);
+
+  const profList = await client.listExecutionProfiles();
+  assert.equal(profList.default_profile, "k8s-sandbox");
+  assert.equal(profList.profiles[0]?.supports_retained_environments, true);
 
   assert.equal(recorded[0]?.url, "http://127.0.0.1:8000/api/callables?contract=web.fetch%401&kind=program");
   assert.equal(recorded[0]?.headers.Authorization, "Bearer desktop-token");

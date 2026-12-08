@@ -117,13 +117,43 @@ class InMemoryAttemptStateStore:
         fence = self._fences.get((sess.claims.execution_id, sess.claims.call_key))
         return fence is not None and not fence.terminal and fence.active_token_id == tid
 
+    @staticmethod
+    def _matches_scope(
+        sess: StoredAttemptSession,
+        *,
+        execution_id: str,
+        admission_id: str | None,
+        tenant_id: str | None,
+        principal_id: str | None,
+    ) -> bool:
+        c = sess.claims
+        if c.execution_id != execution_id and c.root_execution_id != execution_id:
+            return False
+        if admission_id is not None and str(c.admission_id) != admission_id:
+            return False
+        if tenant_id is not None and c.tenant_id != tenant_id:
+            return False
+        return principal_id is None or c.principal_id == principal_id
+
     async def list_active_tokens_for_execution(
-        self, execution_id: str, *, approval_id: str
+        self,
+        execution_id: str,
+        *,
+        approval_id: str,
+        admission_id: str | None = None,
+        tenant_id: str | None = None,
+        principal_id: str | None = None,
     ) -> tuple[str, ...]:
         async with self._lock:
             matches: list[str] = []
             for tid, sess in self._sessions.items():
-                if sess.claims.execution_id != execution_id:
+                if not self._matches_scope(
+                    sess,
+                    execution_id=execution_id,
+                    admission_id=admission_id,
+                    tenant_id=tenant_id,
+                    principal_id=principal_id,
+                ):
                     continue
                 if not self._is_active_locked(tid, sess):
                     continue
@@ -163,6 +193,31 @@ class InMemoryAttemptStateStore:
                 if fence is not None and fence.active_token_id == token_id:
                     fence.terminal = True
             return updated.model_copy(deep=True)
+
+    async def close_lineage(self, *, execution_id: str, call_key: str) -> None:
+        async with self._lock:
+            key = (execution_id, call_key)
+            fence = self._fences.get(key)
+            if fence is not None:
+                fence.terminal = True
+            else:
+                self._fences[key] = _AttemptFence(
+                    highest_attempt=0, active_token_id=None, terminal=True
+                )
+
+    async def find_active_token_for_lineage(
+        self, *, execution_id: str, call_key: str, attempt: int
+    ) -> str | None:
+        async with self._lock:
+            for tid, sess in self._sessions.items():
+                if (
+                    sess.status == "active"
+                    and sess.claims.execution_id == execution_id
+                    and sess.claims.call_key == call_key
+                    and sess.claims.attempt == attempt
+                ):
+                    return tid
+            return None
 
     async def record_sealed_taint(self, token_id: str, sealed_secret: str) -> None:
         async with self._lock:
@@ -248,6 +303,7 @@ class InMemoryAttemptStateStore:
                 sess
                 for sess in self._sessions.values()
                 if sess.claims.execution_id == execution_id
+                or sess.claims.root_execution_id == execution_id
             ]
             matching.sort(key=lambda s: (s.created_at_epoch_ms, s.claims.token_id))
             out: list[tuple[str, RecordedEvent, int]] = []
@@ -316,12 +372,24 @@ class InMemoryAttemptStateStore:
             )
 
     async def list_approvals_for_execution(
-        self, execution_id: str, *, pending_only: bool = False
+        self,
+        execution_id: str,
+        *,
+        pending_only: bool = False,
+        admission_id: str | None = None,
+        tenant_id: str | None = None,
+        principal_id: str | None = None,
     ) -> tuple[ExecutionApprovalRecord, ...]:
         async with self._lock:
             results: list[ExecutionApprovalRecord] = []
             for tid, sess in self._sessions.items():
-                if sess.claims.execution_id != execution_id:
+                if not self._matches_scope(
+                    sess,
+                    execution_id=execution_id,
+                    admission_id=admission_id,
+                    tenant_id=tenant_id,
+                    principal_id=principal_id,
+                ):
                     continue
                 active = self._is_active_locked(tid, sess)
                 for item in self._approvals.get(tid, {}).values():

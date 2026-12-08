@@ -1,6 +1,6 @@
 """Narrow persistence, authorization, and downward policy ports for lumora.admissions (DP7c)."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
@@ -10,11 +10,13 @@ from lumora.admissions.models import (
     ExecutionLifecycleRecord,
     ExecutionRunStatus,
 )
+from lumora.operations.mediation import ExecutionPlacement
 from lumora.programs.revisions.manifest import (
     PinnedOperationBinding,
     PinnedResourceRef,
     RevisionManifest,
 )
+from lumora.programs.store import StoredRevisionRecord
 
 
 class AdmissionStore(Protocol):
@@ -112,4 +114,22 @@ class AdmissionPolicyHook(Protocol):
         manifest: RevisionManifest,
         operations: tuple[PinnedOperationBinding, ...],
         resources: tuple[PinnedResourceRef, ...],
+        operation_placements: Mapping[str, ExecutionPlacement] | None = None,
     ) -> Any: ...
+
+
+class AdmittedProgramLauncher(Protocol):
+    """Downward port allowing bootstrap to route admitted launches through Run Engine hosts."""
+
+    async def should_launch(self, record: AdmissionRecord, manifest: RevisionManifest) -> bool: ...
+
+    async def launch(
+        self,
+        record: AdmissionRecord,
+        *,
+        manifest: RevisionManifest,
+        revision: StoredRevisionRecord,
+        input_data: Mapping[str, Any],
+    ) -> Any: ...
+
+    async def count_occurrences(self, record: AdmissionRecord) -> int: ...

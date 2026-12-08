@@ -15,9 +15,14 @@ globalConfigMapName: shared-config
 PlatformSecretName: platform-be-secret
 globalSecretName: shared-secret
 env:
-  # Override service addresses and use the same host/namespace/queue on API and worker.
-  LUMORA_HOST: '{"runner_type":"temporal","endpoint":"temporal:7233","namespace":"default","task_queue":"lumora-programs-v2"}'
+  # Override service addresses and use the same host/namespace/queue on Control Plane and worker.
+  # Zero-Vault K8s/OpenShell receivers carry zero mongo_uri, redis_uri, or vault master keys
+  # and communicate exclusively with LUMORA_ATTEMPT_GATEWAY_URL via RE-09 AttemptTokens.
+  LUMORA_HOST: '{"runner_type":"temporal","endpoint":"temporal:7233","namespace":"default","task_queue":"lumora-programs-v4"}'
   LUMORA_MONGO_URI: "mongodb://mongodb:27017"
+  LUMORA_ATTEMPT_GATEWAY_URL: "http://lumora-platform-be:8003"
+  LUMORA_DEFAULT_EXECUTION_PROFILE: "trusted-worker"
+  LUMORA_EXECUTION_PROFILES: '{"trusted-worker":{"runner_type":"thread"},"k8s-sandbox":{"runner_type":"k8s","image":"images.paas.redhat.com/lumora/receiver:v4","namespace":"lumora-sandboxes"}}'
 
 
 # This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/

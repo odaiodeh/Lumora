@@ -24,6 +24,7 @@ export interface StudioNodeData {
   isEntry: boolean;
   effects?: Effects;
   mediation?: Mediation;
+  environment?: string | null;
   pinnedRevision?: number | null;
   isInline?: boolean;
   visitCount: number;
@@ -70,6 +71,7 @@ export function createEmptyGraphDraft(): GraphDraft {
     edges: [],
     routes: {},
     channels: [],
+    environments: {},
     output_mapping: {},
     max_steps: 200,
     inline_value_threshold_bytes: 32768,
@@ -105,6 +107,7 @@ export function serializeGraphDraft(graph: GraphDraft): JsonObject {
     edges: graph.edges as unknown as JsonObject[],
     routes: graph.routes as unknown as JsonObject,
     channels: graph.channels as unknown as JsonObject[],
+    environments: graph.environments as unknown as JsonObject,
     output_mapping: graph.output_mapping,
     max_steps: graph.max_steps,
     inline_value_threshold_bytes: graph.inline_value_threshold_bytes,
@@ -299,6 +302,7 @@ export function graphToFlowElements(
         isEntry: entrySet.has(step.uid),
         effects: opDesc?.kind === "operation" ? opDesc.effects : undefined,
         mediation: opDesc?.kind === "operation" ? opDesc.mediation : undefined,
+        environment: step.binding.kind === "operation" ? step.binding.environment ?? null : null,
         pinnedRevision: step.binding.kind === "program" ? step.binding.revision ?? null : null,
         isInline:
           step.binding.kind === "program" ? Boolean(step.binding.inline_coordinator_key) : false,

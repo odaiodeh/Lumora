@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import Field, JsonValue
 
-from lumora.sdk import Effects, Mediation, SdkModel
+from lumora.sdk import Effects, Mediation, NamedEnvironmentSpec, SdkModel
 
 GRAPH_COORDINATOR_KEY = "lumora.graph@1"
 
@@ -37,6 +37,7 @@ class PinnedOperationBinding(SdkModel):
     adapter_key: str | None = None
     required_host_ports: tuple[str, ...] = ()
     placement_profile: str | None = None
+    environment: str | None = None
     resource_refs: tuple[UUID, ...] = ()
 
 
@@ -54,6 +55,7 @@ class PinnedProgramBinding(SdkModel):
     adapter_key: str | None = None
     effective_contract: str = Field(min_length=1)
     environment_imports: dict[str, str] = Field(default_factory=dict)
+    inline_environments: dict[str, NamedEnvironmentSpec] = Field(default_factory=dict)
 
 
 class RevisionManifest(SdkModel):
@@ -72,6 +74,7 @@ class RevisionManifest(SdkModel):
     operation_bindings: tuple[PinnedOperationBinding, ...] = ()
     program_bindings: tuple[PinnedProgramBinding, ...] = ()
     resource_closure: tuple[PinnedResourceRef, ...] = ()
+    environments: dict[str, NamedEnvironmentSpec] = Field(default_factory=dict)
     content_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
@@ -112,6 +115,22 @@ def compute_manifest_digest(payload: dict[str, JsonValue]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _dump_op_for_digest(binding: PinnedOperationBinding) -> dict[str, JsonValue]:
+    data = binding.model_dump(mode="json")
+    if binding.environment is None:
+        data.pop("environment", None)
+    return data
+
+
+def _dump_prog_for_digest(binding: PinnedProgramBinding) -> dict[str, JsonValue]:
+    data = binding.model_dump(mode="json")
+    if not binding.environment_imports:
+        data.pop("environment_imports", None)
+    if not binding.inline_environments:
+        data.pop("inline_environments", None)
+    return data
+
+
 def compute_revision_content_digest(
     *,
     coordinator_key: str,
@@ -120,6 +139,7 @@ def compute_revision_content_digest(
     operation_bindings: Sequence[PinnedOperationBinding],
     program_bindings: Sequence[PinnedProgramBinding],
     resource_closure: Sequence[PinnedResourceRef],
+    environments: Mapping[str, NamedEnvironmentSpec] | None = None,
 ) -> str:
     """Canonical SHA-256 semantic digest shared by Publish (DP6) and Admission (DP7)."""
     semantic_config = strip_visual_layout(coordinator_key, dict(config))
@@ -127,10 +147,14 @@ def compute_revision_content_digest(
         "coordinator_key": coordinator_key,
         "contract_key": contract_key,
         "semantic_config": semantic_config,
-        "operation_bindings": [b.model_dump(mode="json") for b in operation_bindings],
-        "program_bindings": [b.model_dump(mode="json") for b in program_bindings],
+        "operation_bindings": [_dump_op_for_digest(b) for b in operation_bindings],
+        "program_bindings": [_dump_prog_for_digest(b) for b in program_bindings],
         "resource_closure": [r.model_dump(mode="json") for r in resource_closure],
     }
+    if environments:
+        digest_input["environments"] = {
+            name: spec.model_dump(mode="json") for name, spec in sorted(environments.items())
+        }
     return compute_manifest_digest(digest_input)
 
 

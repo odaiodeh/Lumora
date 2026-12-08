@@ -14,9 +14,12 @@ replicaCount: 1
 globalConfigMapName: shared-config
 globalSecretName: shared-secret
 env:
-  # Override service addresses and use the same host/namespace/queue on API and worker.
-  LUMORA_HOST: '{"runner_type":"temporal","endpoint":"temporal:7233","namespace":"default","task_queue":"lumora-programs-v2"}'
+  # Override service addresses and use the same host/namespace/queue on Control Plane and worker.
+  LUMORA_HOST: '{"runner_type":"temporal","endpoint":"temporal:7233","namespace":"default","task_queue":"lumora-programs-v4"}'
   LUMORA_MONGO_URI: "mongodb://mongodb:27017"
+  LUMORA_ATTEMPT_GATEWAY_URL: "http://lumora-platform-be:8003"
+  LUMORA_DEFAULT_EXECUTION_PROFILE: "trusted-worker"
+  LUMORA_EXECUTION_PROFILES: '{"trusted-worker":{"runner_type":"thread"},"k8s-sandbox":{"runner_type":"k8s","image":"images.paas.redhat.com/lumora/receiver:v4","namespace":"lumora-sandboxes"}}'
   LUMORA_AUTHENTICATION: "session"
   LUMORA_HTTP_WORKERS: "1"
 
@@ -105,18 +108,14 @@ resources:
 # This is to setup the liveness and readiness probes more information can be found here: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
 livenessProbe:
   httpGet:
-    path: /api/health/
-    # currently these are hardcoded to 8080, though we need to set this to be dependant on the port inserted at the top level values file, 
-    #this means changing the structure for the liveness probe in the deployment file
-    port: 8003  # currently these are hardcoded to 8080, though we need to set this to be dependant on the port inserted at the top level values file, this means changing the structure for the liveness probe in the deployment file
+    path: /api/health
+    port: 8003
   initialDelaySeconds: 10
   periodSeconds: 60
 
 readinessProbe:
   httpGet:
-    path: /api/health/
-    # currently these are hardcoded to 8080, though we need to set this to be dependant on the port inserted at the top level values file, 
-    #this means changing the structure for the liveness probe in the deployment file
+    path: /api/health
     port: 8003
   initialDelaySeconds: 10
   periodSeconds: 60

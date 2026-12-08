@@ -11,8 +11,10 @@ from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import DuplicateKeyError
 
 from lumora.executions.gateway.adapters.mongo_queries import (
+    list_active_tokens_for_execution_mongo,
     list_approvals_for_execution_mongo,
     list_execution_events_mongo,
+    record_usage_idempotent_mongo,
     resolve_approval_mongo,
 )
 from lumora.executions.gateway.control import ControlEnvelope, ControlFrame, ControlPollResponse
@@ -45,17 +47,19 @@ class MongoAttemptStateStore:
         )
         await self._events.create_index(
             [("token_id", ASCENDING), ("sequence", ASCENDING)],
-            unique=True,
-            name="uniq_gw_events_token_seq",
+            unique=True, name="uniq_gw_events_token_seq",
         )
         await self._approvals.create_index(
             [("token_id", ASCENDING), ("approval_id", ASCENDING)],
-            unique=True,
-            name="uniq_gw_approvals_token_id",
+            unique=True, name="uniq_gw_approvals_token_id",
         )
         await self._approvals.create_index(
             [("execution_id", ASCENDING), ("approval_id", ASCENDING)],
             name="idx_gw_approvals_exec_id",
+        )
+        await self._approvals.create_index(
+            [("root_execution_id", ASCENDING), ("approval_id", ASCENDING)],
+            name="idx_gw_approvals_root_id",
         )
 
     @staticmethod
@@ -162,26 +166,14 @@ class MongoAttemptStateStore:
         return doc is not None
 
     async def list_active_tokens_for_execution(
-        self, execution_id: str, *, approval_id: str
+        self, execution_id: str, *, approval_id: str, admission_id: str | None = None,
+        tenant_id: str | None = None, principal_id: str | None = None,
     ) -> tuple[str, ...]:
-        docs = await self._approvals.find(
-            {"execution_id": execution_id, "approval_id": approval_id}, {"token_id": 1}
-        ).to_list(length=None)
-        if not docs:
-            return ()
-        tids = [str(d["token_id"]) for d in docs]
-        sess_docs = await self._sessions.find(
-            {"_id": {"$in": tids}, "status": "active"}
-        ).to_list(length=None)
-        active: list[str] = []
-        for doc in sess_docs:
-            sess = StoredAttemptSession.model_validate(doc["payload"])
-            tid = sess.claims.token_id
-            if await self.is_active_token(
-                tid, execution_id=execution_id, call_key=sess.claims.call_key
-            ):
-                active.append(tid)
-        return tuple(active)
+        return await list_active_tokens_for_execution_mongo(
+            self._approvals, self._sessions, execution_id=execution_id, approval_id=approval_id,
+            is_active_fn=self.is_active_token, admission_id=admission_id,
+            tenant_id=tenant_id, principal_id=principal_id,
+        )
 
     async def list_active_sessions_for_scope(
         self, root_execution_id: str, scope_id: str
@@ -222,6 +214,29 @@ class MongoAttemptStateStore:
                 {"$set": {"terminal": True}},
             )
         return sess
+
+    async def close_lineage(self, *, execution_id: str, call_key: str) -> None:
+        fid = self._fence_id(execution_id, call_key)
+        await self._fences.update_one(
+            {"_id": fid},
+            {
+                "$set": {"terminal": True},
+                "$setOnInsert": {"highest_attempt": 0, "active_token_id": None},
+            },
+            upsert=True,
+        )
+
+    async def find_active_token_for_lineage(
+        self, *, execution_id: str, call_key: str, attempt: int
+    ) -> str | None:
+        filt = {
+            "execution_id": execution_id,
+            "call_key": call_key,
+            "status": "active",
+            "payload.claims.attempt": attempt,
+        }
+        doc = await self._sessions.find_one(filt, projection={"_id": 1})
+        return str(doc["_id"]) if doc is not None else None
 
     async def record_sealed_taint(self, token_id: str, sealed_secret: str) -> None:
         await self._sessions.update_one(
@@ -349,6 +364,7 @@ class MongoAttemptStateStore:
                 {
                     "token_id": token_id,
                     "execution_id": sess.claims.execution_id,
+                    "root_execution_id": sess.claims.root_execution_id,
                     "approval_id": approval.approval_id,
                     "attempt_active": sess.status == "active",
                     "payload": approval.model_dump(mode="json"),
@@ -394,14 +410,14 @@ class MongoAttemptStateStore:
         return tuple(StoredApprovalRecord.model_validate(d["payload"]) for d in docs)
 
     async def list_approvals_for_execution(
-        self, execution_id: str, *, pending_only: bool = False
+        self, execution_id: str, *, pending_only: bool = False,
+        admission_id: str | None = None, tenant_id: str | None = None,
+        principal_id: str | None = None,
     ) -> tuple[ExecutionApprovalRecord, ...]:
         return await list_approvals_for_execution_mongo(
-            self._approvals,
-            self._sessions,
-            execution_id=execution_id,
-            pending_only=pending_only,
-            is_active_fn=self.is_active_token,
+            self._approvals, self._sessions, execution_id=execution_id,
+            pending_only=pending_only, is_active_fn=self.is_active_token,
+            admission_id=admission_id, tenant_id=tenant_id, principal_id=principal_id,
         )
 
     async def next_topup_seq(self, token_id: str) -> int:
@@ -417,23 +433,9 @@ class MongoAttemptStateStore:
     async def record_usage_idempotent(
         self, token_id: str, usage_id: str, report: BudgetReport
     ) -> tuple[StoredAttemptSession, bool]:
-        """Atomically deduplicate usage_id, persist report, and increment spent counters."""
-        delta_cost = int(report.cost_microusd)
-        delta_toks = int(report.input_tokens) + int(report.output_tokens)
-        doc = await self._sessions.find_one_and_update(
-            {"_id": token_id, "usage_ids": {"$ne": usage_id}},
-            {
-                "$push": {"usage_ids": usage_id, "usage_reports": report.model_dump(mode="json")},
-                "$inc": {"payload.spent_microusd": delta_cost, "payload.spent_tokens": delta_toks},
-            },
-            return_document=ReturnDocument.AFTER,
+        return await record_usage_idempotent_mongo(
+            self._sessions, token_id=token_id, usage_id=usage_id, report=report
         )
-        if doc is not None:
-            return StoredAttemptSession.model_validate(doc["payload"]), True
-        existing = await self.get_session(token_id)
-        if existing is None:
-            raise AttemptTokenError(f"Unknown AttemptToken session {token_id!r}")
-        return existing, False
 
     async def list_usage_reports(self, token_id: str) -> tuple[BudgetReport, ...]:
         doc = await self._sessions.find_one({"_id": token_id}, projection={"usage_reports": 1})

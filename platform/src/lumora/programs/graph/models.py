@@ -8,9 +8,11 @@ from pydantic import Field, JsonValue, model_validator
 from lumora.sdk import (
     CallBinding,
     ConditionOp,
+    NamedEnvironmentSpec,
     OperationBinding,
     ProgramBinding,
     SdkModel,
+    validate_environment_name,
     validate_identifier,
 )
 
@@ -140,7 +142,14 @@ class GraphConfig(SdkModel):
     edges: tuple[GraphEdge, ...] = ()
     routes: dict[str, GraphRoute] = Field(default_factory=dict)
     channels: tuple[StateChannel, ...] = ()
+    environments: dict[str, NamedEnvironmentSpec] = Field(default_factory=dict)
     output_mapping: dict[str, str] = Field(default_factory=dict)
     max_steps: int = Field(default=200, ge=1, le=2000)
     inline_value_threshold_bytes: int = Field(default=32_768, ge=256)
     layout: GraphLayoutMetadata | None = None
+
+    @model_validator(mode="after")
+    def _validate_environment_names(self) -> GraphConfig:
+        for env_name in self.environments:
+            validate_environment_name(env_name)
+        return self

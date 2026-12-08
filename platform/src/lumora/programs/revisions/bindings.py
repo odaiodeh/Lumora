@@ -8,7 +8,14 @@ from uuid import UUID
 from pydantic import BaseModel, JsonValue
 
 from lumora.catalog import Catalog
-from lumora.sdk import CallBinding, OperationBinding, ProgramBinding, Slot, SlotRequires
+from lumora.sdk import (
+    ApprovalPolicy,
+    CallBinding,
+    OperationBinding,
+    ProgramBinding,
+    Slot,
+    SlotRequires,
+)
 
 
 @dataclass(frozen=True)
@@ -19,6 +26,40 @@ class DiscoveredBinding:
     binding: CallBinding
     required_contract: str | None
     requires: SlotRequires | None
+
+
+@dataclass(frozen=True)
+class IndexedOperationSlot:
+    """Authoritative operation binding extracted from a validated coordinator config model."""
+
+    local_slot: str
+    qualified_slot: str
+    operation_key: str
+    config: dict[str, JsonValue]
+    approval_policy: ApprovalPolicy
+    placement_profile: str | None
+    environment: str | None
+
+
+@dataclass(frozen=True)
+class IndexedProgramSlot:
+    """Authoritative child-program binding extracted from a validated coordinator config model."""
+
+    local_slot: str
+    qualified_slot: str
+    program_id: UUID | None
+    revision: int | None
+    inline_coordinator_key: str | None
+    inline_config: dict[str, JsonValue] | None
+    environment_imports: dict[str, str]
+
+
+@dataclass(frozen=True)
+class VerifiedCoordinatorBindings:
+    """Complete typed binding index for one coordinator body (including inline children)."""
+
+    operations: dict[str, IndexedOperationSlot]
+    programs: dict[str, IndexedProgramSlot]
 
 
 def _extract_slot_requires(metadata: tuple[Any, ...] | list[Any]) -> SlotRequires | None:
@@ -203,3 +244,75 @@ def rewrite_pinned_child_in_model(
     if count == 0:
         return dict(config), 0
     return updated.model_dump(mode="json"), count
+
+
+def _collect_indexed_bindings(
+    catalog: Catalog,
+    coordinator_key: str,
+    config: Mapping[str, JsonValue],
+    *,
+    local_prefix: str,
+    qualified_prefix: str,
+    ops_out: dict[str, IndexedOperationSlot],
+    progs_out: dict[str, IndexedProgramSlot],
+) -> None:
+    cfg_model = catalog.runtime_config_model("coordinator", coordinator_key)
+    validated = cfg_model.model_validate(config)
+    discovered: list[DiscoveredBinding] = []
+    walk_model_bindings(validated, prefix=local_prefix, out=discovered)
+    for item in discovered:
+        local_slot = item.slot_path
+        qual_slot = f"{qualified_prefix}/{local_slot}" if qualified_prefix else local_slot
+        if isinstance(item.binding, OperationBinding):
+            ops_out[local_slot] = IndexedOperationSlot(
+                local_slot=local_slot,
+                qualified_slot=qual_slot,
+                operation_key=item.binding.operation_key,
+                config=dict(item.binding.config),
+                approval_policy=item.binding.approval_policy,
+                placement_profile=item.binding.placement_profile,
+                environment=item.binding.environment,
+            )
+            continue
+        prog = item.binding
+        progs_out[local_slot] = IndexedProgramSlot(
+            local_slot=local_slot,
+            qualified_slot=qual_slot,
+            program_id=prog.program_id,
+            revision=prog.revision,
+            inline_coordinator_key=prog.inline_coordinator_key,
+            inline_config=dict(prog.inline_config) if prog.inline_config is not None else None,
+            environment_imports=dict(prog.environment_imports),
+        )
+        if prog.inline_coordinator_key is not None and prog.inline_config is not None:
+            _collect_indexed_bindings(
+                catalog,
+                prog.inline_coordinator_key,
+                prog.inline_config,
+                local_prefix=f"{local_slot}.inline",
+                qualified_prefix=qualified_prefix,
+                ops_out=ops_out,
+                progs_out=progs_out,
+            )
+
+
+def index_coordinator_bindings(
+    catalog: Catalog,
+    coordinator_key: str,
+    config: Mapping[str, JsonValue],
+    *,
+    qualified_prefix: str = "",
+) -> VerifiedCoordinatorBindings:
+    """Build one verified slot index for any Graph or installed Python coordinator & inlines."""
+    ops_out: dict[str, IndexedOperationSlot] = {}
+    progs_out: dict[str, IndexedProgramSlot] = {}
+    _collect_indexed_bindings(
+        catalog,
+        coordinator_key,
+        config,
+        local_prefix="",
+        qualified_prefix=qualified_prefix,
+        ops_out=ops_out,
+        progs_out=progs_out,
+    )
+    return VerifiedCoordinatorBindings(operations=ops_out, programs=progs_out)

@@ -14,7 +14,7 @@ from lumora.programs import (
 )
 from lumora.programs.revisions import ProgramPublishService
 from lumora.resources.store import InMemoryResourceStore
-from lumora.sdk import OperationBinding, ProgramBinding
+from lumora.sdk import ImportedEnvironmentSpec, OperationBinding, ProgramBinding
 
 pytestmark = pytest.mark.unit
 
@@ -143,6 +143,7 @@ async def test_all_four_visual_python_pairings_pinned_inline_and_c8_cursor():
     # 1. Graph -> Graph (pinned) AND 2. Graph -> Python (pinned)
     g_parent_cfg = GraphConfig(
         entry_steps=("call_g",),
+        environments={"workspace": ImportedEnvironmentSpec()},
         steps=(
             CallStep(
                 uid="call_g",

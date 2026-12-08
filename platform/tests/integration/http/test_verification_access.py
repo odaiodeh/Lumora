@@ -18,7 +18,6 @@ from lumora.services.verification.service import VerificationService
 
 
 async def test_scoped_workflow_access_cannot_cross_roots_manage_grants_or_fall_back_to_human(
-    platform,
     mongo_database,
 ):
     owner = Identity.user("owner")
@@ -34,9 +33,7 @@ async def test_scoped_workflow_access_cannot_cross_roots_manage_grants_or_fall_b
         return Identity.user(name)
 
     app = create_app(
-        platform.programs,
-        platform.executions,
-        authenticate,
+        authenticate=authenticate,
         verification_access=VerificationAccessService(
             repository, policies, execution_authority=ExecutionAuthority()
         ),

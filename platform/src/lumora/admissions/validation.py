@@ -1,5 +1,6 @@
 """Recursive revision integrity, drift, and sandbox containment checks for AdmitExecution."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -15,7 +16,15 @@ from lumora.connections.errors import RemoteConnectionPolicyDeniedError
 from lumora.connections.models import PinnedConnectionGrant
 from lumora.connections.service import ConnectionService
 from lumora.operations.mediation import ExecutionPlacement
+from lumora.programs.errors import ProgramAccessError, ProgramValidationError
 from lumora.programs.revisions.drift import detect_revision_drift
+from lumora.programs.revisions.environments import (
+    ProfileCatalogPort,
+    resolve_operation_environment_scope,
+    resolve_pinned_operation_placement,
+    validate_child_environment_imports,
+    validate_declared_environments,
+)
 from lumora.programs.revisions.manifest import (
     PinnedOperationBinding,
     PinnedResourceRef,
@@ -46,6 +55,7 @@ class VerifiedRevisionClosure:
     manifest: RevisionManifest
     all_operations: tuple[PinnedOperationBinding, ...]
     all_resources: tuple[PinnedResourceRef, ...]
+    operation_placements: Mapping[str, ExecutionPlacement]
 
 
 def verify_stored_revision_digest(
@@ -60,6 +70,7 @@ def verify_stored_revision_digest(
         operation_bindings=manifest.operation_bindings,
         program_bindings=manifest.program_bindings,
         resource_closure=manifest.resource_closure,
+        environments=manifest.environments,
     )
     if (
         manifest.content_digest != rev.content_digest
@@ -73,12 +84,17 @@ def verify_stored_revision_digest(
 
 def _check_operations_placement(
     catalog: Catalog,
-    operations: tuple[PinnedOperationBinding, ...],
+    manifest: RevisionManifest,
     *,
+    env_placements: Mapping[str, ExecutionPlacement | None],
+    principal_id: str,
+    profile_catalog: ProfileCatalogPort | None,
     placement: ExecutionPlacement,
     scope_prefix: str,
+    ops_out: list[PinnedOperationBinding],
+    placements_out: dict[str, ExecutionPlacement],
 ) -> None:
-    for op in operations:
+    for op in manifest.operation_bindings:
         try:
             desc = catalog.operation(op.operation_key)
         except UnknownDescriptorError:
@@ -86,45 +102,98 @@ def _check_operations_placement(
                 f"Operation {op.operation_key!r} at {scope_prefix}{op.slot_path!r} "
                 "is missing from catalog"
             ) from None
+        qualified_slot = f"{scope_prefix}{op.slot_path}"
+        try:
+            op_envs, op_env_placements = resolve_operation_environment_scope(
+                manifest,
+                op.slot_path,
+                root_environments=manifest.environments,
+                root_env_placements=env_placements,
+                owner_id=principal_id,
+                profile_catalog=profile_catalog,
+                scope_prefix=scope_prefix,
+            )
+            eff_place = resolve_pinned_operation_placement(
+                operation_key=op.operation_key,
+                slot_path=qualified_slot,
+                environment=op.environment,
+                placement_profile=op.placement_profile,
+                desc=desc,
+                declared_environments=op_envs,
+                env_placements=op_env_placements,
+                owner_id=principal_id,
+                profile_catalog=profile_catalog,
+                admission_placement=placement,
+            )
+        except ProgramAccessError as exc:
+            raise AdmissionDeniedError(str(exc)) from None
+        except ProgramValidationError as exc:
+            raise AdmissionValidationError(str(exc)) from None
         needs_sandbox = (
             op.mediation is Mediation.NONE
             or op.placement_profile == "sandboxed"
             or desc.mediation is Mediation.NONE
             or desc.trust_tier is TrustTier.UNTRUSTED_SANDBOX
         )
-        if needs_sandbox and placement is not ExecutionPlacement.SANDBOXED:
+        if needs_sandbox and eff_place is not ExecutionPlacement.SANDBOXED:
             raise AdmissionDeniedError(
-                f"Operation {op.operation_key!r} at {scope_prefix}{op.slot_path!r} requires "
-                f"SANDBOXED placement, not {placement.value!r} (S-01/S-02)"
+                f"Operation {op.operation_key!r} at {qualified_slot!r} requires "
+                f"SANDBOXED placement, not {eff_place.value!r} (S-01/S-02)"
             )
+        ops_out.append(op.model_copy(update={"slot_path": qualified_slot}))
+        placements_out[qualified_slot] = eff_place
+
+
+def _resolve_closure_env_placements(
+    manifest: RevisionManifest,
+    *,
+    principal_id: str,
+    profile_catalog: ProfileCatalogPort | None,
+    scope_prefix: str,
+    supplied_env_placements: Mapping[str, ExecutionPlacement | None],
+) -> dict[str, ExecutionPlacement | None]:
+    try:
+        env_placements = validate_declared_environments(
+            manifest.environments,
+            owner_id=principal_id,
+            profile_catalog=profile_catalog,
+            slot_prefix=scope_prefix,
+        )
+    except ProgramAccessError as exc:
+        raise AdmissionDeniedError(str(exc)) from None
+    except ProgramValidationError as exc:
+        raise AdmissionValidationError(str(exc)) from None
+    for env_name, env_place in supplied_env_placements.items():
+        if env_name in env_placements and env_placements[env_name] is None:
+            env_placements[env_name] = env_place
+    return env_placements
 
 
 async def _collect_transitive_closure(
-    *,
-    catalog: Catalog,
-    program_store: ProgramStore,
-    manifest: RevisionManifest,
-    owner_id: str,
-    placement: ExecutionPlacement,
-    scope_prefix: str,
-    visited: set[tuple[UUID, int]],
-    ops_out: list[PinnedOperationBinding],
-    res_out: dict[UUID, PinnedResourceRef],
+    *, catalog: Catalog, program_store: ProgramStore, manifest: RevisionManifest,
+    owner_id: str, principal_id: str, profile_catalog: ProfileCatalogPort | None,
+    placement: ExecutionPlacement, scope_prefix: str,
+    supplied_env_placements: Mapping[str, ExecutionPlacement | None],
+    visited: set[tuple[UUID, int, str]], ops_out: list[PinnedOperationBinding],
+    placements_out: dict[str, ExecutionPlacement], res_out: dict[UUID, PinnedResourceRef],
 ) -> None:
-    _check_operations_placement(
-        catalog,
-        manifest.operation_bindings,
-        placement=placement,
-        scope_prefix=scope_prefix,
+    env_placements = _resolve_closure_env_placements(
+        manifest, principal_id=principal_id, profile_catalog=profile_catalog,
+        scope_prefix=scope_prefix, supplied_env_placements=supplied_env_placements,
     )
-    ops_out.extend(manifest.operation_bindings)
+    _check_operations_placement(
+        catalog, manifest, env_placements=env_placements, principal_id=principal_id,
+        profile_catalog=profile_catalog, placement=placement, scope_prefix=scope_prefix,
+        ops_out=ops_out, placements_out=placements_out,
+    )
     for res in manifest.resource_closure:
         res_out[res.resource_id] = res
 
     for child in manifest.program_bindings:
         if child.program_id is None or child.revision is None:
             continue
-        key = (child.program_id, child.revision)
+        child_prefix = f"{scope_prefix}{child.slot_path}->"
+        key = (child.program_id, child.revision, child_prefix)
         if key in visited:
             continue
         visited.add(key)
@@ -139,16 +208,30 @@ async def _collect_transitive_closure(
             raise AdmissionValidationError(
                 f"Pinned child Program {child.program_id}@{child.revision} digest mismatch"
             )
+        try:
+            parent_envs, parent_env_placements = resolve_operation_environment_scope(
+                manifest, child.slot_path, root_environments=manifest.environments,
+                root_env_placements=env_placements, owner_id=principal_id,
+                profile_catalog=profile_catalog, scope_prefix=scope_prefix,
+            )
+            validate_child_environment_imports(
+                slot_path=child_prefix, imports=child.environment_imports,
+                parent_environments=parent_envs, child_environments=child_manifest.environments,
+            )
+        except ProgramAccessError as exc:
+            raise AdmissionDeniedError(str(exc)) from None
+        except ProgramValidationError as exc:
+            raise AdmissionValidationError(str(exc)) from None
+        child_supplied = {
+            c_env: parent_env_placements.get(p_env)
+            for c_env, p_env in child.environment_imports.items()
+        }
         await _collect_transitive_closure(
-            catalog=catalog,
-            program_store=program_store,
-            manifest=child_manifest,
-            owner_id=owner_id,
-            placement=placement,
-            scope_prefix=f"{scope_prefix}{child.slot_path}->",
-            visited=visited,
-            ops_out=ops_out,
-            res_out=res_out,
+            catalog=catalog, program_store=program_store, manifest=child_manifest,
+            owner_id=owner_id, principal_id=principal_id, profile_catalog=profile_catalog,
+            placement=placement, scope_prefix=child_prefix,
+            supplied_env_placements=child_supplied, visited=visited, ops_out=ops_out,
+            placements_out=placements_out, res_out=res_out,
         )
 
 
@@ -160,6 +243,7 @@ async def load_and_verify_revision_closure(
     program_store: ProgramStore,
     resource_store: ResourceStore,
     authorizer: ProgramExecutionAuthorizer | None,
+    profile_catalog: ProfileCatalogPort | None = None,
 ) -> VerifiedRevisionClosure:
     """Verify authorization, semantic digest, breaking drift, and recursive child containment."""
     rev = await program_store.get_revision(request.program_id, request.program_revision)
@@ -213,16 +297,21 @@ async def load_and_verify_revision_closure(
         )
 
     ops_out: list[PinnedOperationBinding] = []
+    placements_out: dict[str, ExecutionPlacement] = {}
     res_out: dict[UUID, PinnedResourceRef] = {}
     await _collect_transitive_closure(
         catalog=catalog,
         program_store=program_store,
         manifest=manifest,
         owner_id=rev.owner_id,
+        principal_id=request.principal_id,
+        profile_catalog=profile_catalog,
         placement=request.placement,
         scope_prefix="",
-        visited={(request.program_id, request.program_revision)},
+        supplied_env_placements={},
+        visited={(request.program_id, request.program_revision, "")},
         ops_out=ops_out,
+        placements_out=placements_out,
         res_out=res_out,
     )
     sorted_resources = tuple(sorted(res_out.values(), key=lambda r: str(r.resource_id)))
@@ -231,6 +320,7 @@ async def load_and_verify_revision_closure(
         manifest=manifest,
         all_operations=tuple(ops_out),
         all_resources=sorted_resources,
+        operation_placements=placements_out,
     )
 
 

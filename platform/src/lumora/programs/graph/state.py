@@ -6,7 +6,11 @@ from copy import deepcopy
 
 from pydantic import JsonValue
 
-from lumora.programs.blobs import hydrate_json_with_reader, spill_json_with_writer
+from lumora.programs.blobs import (
+    hydrate_json_with_reader,
+    is_blob_ref_payload,
+    spill_json_with_writer,
+)
 from lumora.programs.errors import ProgramExecutionError
 from lumora.programs.graph.models import (
     ChannelReducer,
@@ -125,35 +129,93 @@ class GraphState:
             threshold_bytes=self._threshold,
         )
 
-    async def resolve_expr(self, expr: str, runtime: ProgramRuntime) -> JsonValue:
+    async def _resolve_ref_or_hydrate(
+        self,
+        raw: JsonValue,
+        parts: list[str],
+        runtime: ProgramRuntime,
+        *,
+        label: str,
+        preserve_blob_refs: bool = False,
+    ) -> JsonValue:
+        if is_blob_ref_payload(raw) and isinstance(raw, Mapping):
+            if not parts and preserve_blob_refs:
+                return deepcopy(dict(raw))
+            project_fn = getattr(runtime, "project_blob", None)
+            if parts and callable(project_fn):
+                projected = await project_fn(
+                    ref=str(raw["ref"]),
+                    sha256=str(raw["sha256"]),
+                    path=tuple(parts),
+                    threshold_bytes=self._threshold,
+                )
+                return deepcopy(projected)
+        if preserve_blob_refs:
+            if not parts:
+                return deepcopy(raw)
+            cur: object = raw
+            for idx, part in enumerate(parts):
+                if is_blob_ref_payload(cur) and isinstance(cur, Mapping):
+                    return await self._resolve_ref_or_hydrate(
+                        cur, parts[idx:], runtime, label=label, preserve_blob_refs=True
+                    )
+                if isinstance(cur, Mapping) and part in cur:
+                    cur = cur[part]
+                elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
+                    cur = cur[int(part)]
+                else:
+                    return None
+            return deepcopy(cur)  # type: ignore[return-value]
+        base = await self._hydrate_value(raw, runtime, label=label)
+        if not parts:
+            return base
+        val = _lookup_dotted(base, parts)
+        return None if val is _MISSING else deepcopy(val)  # type: ignore[return-value]
+
+    async def resolve_expr(
+        self, expr: str, runtime: ProgramRuntime, *, preserve_blob_refs: bool = False
+    ) -> JsonValue:
         cleaned = expr.strip()
         if cleaned.startswith("$literal:"):
             return json.loads(cleaned[len("$literal:") :])
         if cleaned == "input":
-            return deepcopy(self._input)
+            return await self._resolve_ref_or_hydrate(
+                self._input,
+                [],
+                runtime,
+                label="input",
+                preserve_blob_refs=preserve_blob_refs,
+            )
         if cleaned.startswith("input."):
-            val = _lookup_dotted(self._input, cleaned[len("input.") :].split("."))
-            return None if val is _MISSING else deepcopy(val)  # type: ignore[return-value]
+            return await self._resolve_ref_or_hydrate(
+                self._input,
+                cleaned[len("input.") :].split("."),
+                runtime,
+                label="input",
+                preserve_blob_refs=preserve_blob_refs,
+            )
         if cleaned.startswith("results."):
             parts = cleaned[len("results.") :].split(".")
             step_uid = parts[0]
             if step_uid not in self._results:
                 return None
-            base = await self._hydrate_value(
-                self._results[step_uid], runtime, label=f"result:{step_uid}"
+            return await self._resolve_ref_or_hydrate(
+                self._results[step_uid],
+                parts[1:],
+                runtime,
+                label=f"result:{step_uid}",
+                preserve_blob_refs=preserve_blob_refs,
             )
-            if len(parts) == 1:
-                return base
-            val = _lookup_dotted(base, parts[1:])
-            return None if val is _MISSING else deepcopy(val)  # type: ignore[return-value]
         if cleaned.startswith("values."):
             parts = cleaned[len("values.") :].split(".")
             chan_name = parts[0]
-            base = await self._hydrate_channel(chan_name, runtime)
-            if len(parts) == 1:
-                return base
-            val = _lookup_dotted(base, parts[1:])
-            return None if val is _MISSING else deepcopy(val)  # type: ignore[return-value]
+            return await self._resolve_ref_or_hydrate(
+                self._values.get(chan_name),
+                parts[1:],
+                runtime,
+                label=f"channel:{chan_name}",
+                preserve_blob_refs=preserve_blob_refs,
+            )
         raise ProgramExecutionError(f"Unsupported graph expression {expr!r}")
 
     async def apply_channel_writes(
@@ -186,10 +248,14 @@ class GraphState:
         self,
         mapping: Mapping[str, str],
         runtime: ProgramRuntime,
+        *,
+        preserve_blob_refs: bool = False,
     ) -> dict[str, JsonValue]:
         out: dict[str, JsonValue] = {}
         for key, expr in mapping.items():
-            out[key] = await self.resolve_expr(expr, runtime)
+            out[key] = await self.resolve_expr(
+                expr, runtime, preserve_blob_refs=preserve_blob_refs
+            )
         return out
 
     async def evaluate_route(

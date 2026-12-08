@@ -3,7 +3,6 @@
 from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from importlib import import_module
 from typing import Any
 
 import httpx
@@ -15,6 +14,7 @@ from lumora.admissions import (
     AdmissionStore,
     AdmitExecution,
     AdmittedExecutionRunner,
+    AdmittedProgramLauncher,
     InMemoryAdmissionStore,
     ProgramExecutionAuthorizer,
 )
@@ -27,6 +27,7 @@ from lumora.admissions.subscriptions import (
     SubscriptionTriggerRunner,
 )
 from lumora.admissions.subscriptions.adapters import MongoSubscriptionStore
+from lumora.bootstrap.catalog import build_v4_catalog
 from lumora.bootstrap.settings.plugins import DEFAULT_PLUGINS
 from lumora.budgets import BudgetLedger, InMemoryBudgetLedger
 from lumora.budgets.adapters.mongo_ledger import MongoBudgetLedger
@@ -53,6 +54,7 @@ from lumora.connections.adapters.mongo_store import (
 )
 from lumora.connections.adapters.redis_lock import RedisSingleFlightLock
 from lumora.executions.adapters.mongo.work_budgets import MongoWorkBudgets
+from lumora.executions.budgets import InMemoryWorkBudgets, WorkBudgetRepository
 from lumora.executions.gateway import (
     AttemptGateway,
     AttemptStateStore,
@@ -69,8 +71,9 @@ from lumora.policy import (
     TieredPluginLoader,
     default_policy_presets,
 )
-from lumora.programs import CORE_PROGRAMS_PLUGIN
+from lumora.programs.blobs import BlobStore
 from lumora.programs.occurrences import OccurrenceRegistry
+from lumora.programs.revisions.environments import ProfileCatalogPort
 from lumora.programs.store import ProgramStore
 from lumora.resources.adapters.http_pool import DestinationPolicy, HttpxClientPool
 from lumora.resources.adapters.mongo_store import MongoResourceStore
@@ -84,7 +87,7 @@ from lumora.resources.store import (
     InMemoryResourceStore,
     ResourceStore,
 )
-from lumora.sdk import HttpClientPool, Plugin, SshTransport, get_host_port_metadata
+from lumora.sdk import HttpClientPool, SshTransport, get_host_port_metadata
 from plugins.human_review.plugin import ReviewDecisionLedger, ReviewDecisionStore
 
 
@@ -110,6 +113,7 @@ class V4Dp7Services:
     connections: ConnectionService
     credential_broker: CredentialBroker
     budget_ledger: BudgetLedger
+    work_budgets: WorkBudgetRepository
     admission_store: AdmissionStore
     admissions: AdmitExecution
     execution_runner: AdmittedExecutionRunner
@@ -135,20 +139,6 @@ class V4Dp9Services:
     state_store: AttemptStateStore
     egress_proxy: EgressAuthProxy
     attempt_gateway: AttemptGateway
-
-
-def build_v4_catalog(modules: Iterable[str] = DEFAULT_PLUGINS) -> Catalog:
-    """Load and validate all installed Tier-1 v4 Plugin manifests."""
-    catalog = Catalog()
-    catalog.register_plugin(CORE_PROGRAMS_PLUGIN)
-    for module_name in dict.fromkeys(modules):
-        module = import_module(module_name)
-        plugin = getattr(module, "PLUGIN", None)
-        if not isinstance(plugin, Plugin):
-            raise ValueError(f"Plugin module {module_name!r} does not export PLUGIN")
-        catalog.register_plugin(plugin)
-    catalog.validate()
-    return catalog
 
 
 @asynccontextmanager
@@ -226,7 +216,9 @@ async def compose_v4_dp7(
     token_client: OAuthTokenClient | None = None,
     authorizer: ProgramExecutionAuthorizer | None = None,
     policy_hook: AdmissionPolicyHook | None = None,
+    profile_catalog: ProfileCatalogPort | None = None,
     occurrence_registry: OccurrenceRegistry | None = None,
+    program_launcher: AdmittedProgramLauncher | None = None,
     allow_remote_connections: bool = False,
 ) -> V4Dp7Services:
     """Assemble DP7 OAuthAppRegistry, ConnectionService, CredentialBroker, BudgetLedger & Admit."""
@@ -235,7 +227,7 @@ async def compose_v4_dp7(
     conn_store: ConnectionStore
     budget_ledger: BudgetLedger
     admission_store: AdmissionStore
-    work_budgets: MongoWorkBudgets | None = None
+    work_budgets: WorkBudgetRepository
 
     if database is not None:
         m_apps = MongoOAuthAppStore(database)
@@ -257,6 +249,7 @@ async def compose_v4_dp7(
         conn_store = InMemoryConnectionStore()
         budget_ledger = InMemoryBudgetLedger()
         admission_store = InMemoryAdmissionStore()
+        work_budgets = InMemoryWorkBudgets()
 
     lock: SingleFlightLock = (
         RedisSingleFlightLock(redis) if redis is not None else InMemorySingleFlightLock()
@@ -288,6 +281,7 @@ async def compose_v4_dp7(
         work_budgets=work_budgets,
         authorizer=authorizer,
         policy_hook=policy_hook,
+        profile_catalog=profile_catalog,
         allow_remote_connections=allow_remote_connections,
     )
     execution_runner = AdmittedExecutionRunner(
@@ -301,12 +295,14 @@ async def compose_v4_dp7(
         budget_ledger=budget_ledger,
         work_budgets=work_budgets,
         occurrence_registry=occurrence_registry,
+        program_launcher=program_launcher,
     )
     return V4Dp7Services(
         oauth_apps=oauth_apps,
         connections=connections,
         credential_broker=broker,
         budget_ledger=budget_ledger,
+        work_budgets=work_budgets,
         admission_store=admission_store,
         admissions=admissions,
         execution_runner=execution_runner,
@@ -356,6 +352,7 @@ async def compose_v4_dp9(
     gateway_url: str = "http://127.0.0.1:8000",
     tier2_verifier: ManifestVerifier | None = None,
     workflow_credential_issuers: Mapping[str, WorkflowCredentialIssuerPort] | None = None,
+    blob_store: BlobStore | None = None,
 ) -> V4Dp9Services:
     """Assemble DP9 AdmissionPolicy, TieredPluginLoader, AttemptGateway & durable AttemptState."""
     active_policy = policy or AdmissionPolicy(
@@ -396,6 +393,7 @@ async def compose_v4_dp9(
         budget_ledger=dp7.budget_ledger,
         egress_proxy=egress_proxy,
         workflow_credential_issuers=workflow_credential_issuers,
+        blob_store=blob_store,
         gateway_url=gateway_url,
     )
     return V4Dp9Services(

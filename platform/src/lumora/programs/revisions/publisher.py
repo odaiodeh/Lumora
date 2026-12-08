@@ -26,14 +26,19 @@ from lumora.programs.revisions.bindings import (
 from lumora.programs.revisions.closure import (
     PublishCollector,
     assert_slot_requires,
-    collect_resource_closure,
+    pin_operation_binding,
     resolve_slot_adapter_key,
-    validate_operation_config,
 )
 from lumora.programs.revisions.drift import detect_revision_drift
+from lumora.programs.revisions.environments import (
+    ProfileCatalogPort,
+    extract_declared_environments,
+    validate_child_environment_imports,
+    validate_declared_environments,
+    validate_pinned_child_placements,
+)
 from lumora.programs.revisions.manifest import (
     DriftReport,
-    PinnedOperationBinding,
     PinnedProgramBinding,
     RevisionManifest,
     compute_revision_content_digest,
@@ -44,9 +49,8 @@ from lumora.programs.store import (
     StoredRevisionRecord,
     require_owned_revision,
 )
-from lumora.resources.refs import extract_ref_edges
 from lumora.resources.store import ResourceStore
-from lumora.sdk import OperationBinding, ProgramBinding, SlotRequires
+from lumora.sdk import NamedEnvironmentSpec, OperationBinding, ProgramBinding, SlotRequires
 
 
 class PublishPolicyHook(Protocol):
@@ -66,12 +70,14 @@ class ProgramPublishService:
         *,
         mediation_gate: MediationGate | None = None,
         policy_hook: PublishPolicyHook | None = None,
+        profile_catalog: ProfileCatalogPort | None = None,
     ) -> None:
         self._catalog = catalog
         self._programs = program_store
         self._resources = resource_store
         self._mediation_gate = mediation_gate or MediationGate()
         self._policy_hook = policy_hook
+        self._profile_catalog = profile_catalog
 
     async def create_draft(
         self,
@@ -139,7 +145,8 @@ class ProgramPublishService:
         owner_id: str,
         path_prefix: str,
         collector: PublishCollector,
-    ) -> None:
+        imported_placements: Mapping[str, ExecutionPlacement | None] | None = None,
+    ) -> dict[str, NamedEnvironmentSpec]:
         self._catalog.coordinator(coordinator_key)
         cfg_model = self._catalog.runtime_config_model("coordinator", coordinator_key)
         try:
@@ -151,18 +158,34 @@ class ProgramPublishService:
             ) from None
         if isinstance(cfg, GraphConfig):
             validate_graph(cfg)
+        declared_envs = extract_declared_environments(cfg)
+        env_placements = validate_declared_environments(
+            declared_envs,
+            owner_id=owner_id,
+            profile_catalog=self._profile_catalog,
+            slot_prefix=path_prefix,
+        )
+        for name, place in (imported_placements or {}).items():
+            if name in env_placements and env_placements[name] is None:
+                env_placements[name] = place
 
         bindings: list[DiscoveredBinding] = []
         walk_model_bindings(cfg, prefix=path_prefix, out=bindings)
         for item in bindings:
             if isinstance(item.binding, OperationBinding):
-                await self._pin_operation_binding(
-                    item.slot_path,
-                    item.binding,
+                await pin_operation_binding(
+                    catalog=self._catalog,
+                    resource_store=self._resources,
+                    mediation_gate=self._mediation_gate,
+                    profile_catalog=self._profile_catalog,
+                    slot_path=item.slot_path,
+                    binding=item.binding,
                     required_contract=item.required_contract,
                     requires=item.requires,
                     owner_id=owner_id,
                     collector=collector,
+                    declared_environments=declared_envs,
+                    env_placements=env_placements,
                 )
             else:
                 await self._pin_program_binding(
@@ -172,71 +195,68 @@ class ProgramPublishService:
                     requires=item.requires,
                     owner_id=owner_id,
                     collector=collector,
+                    parent_environments=declared_envs,
+                    parent_env_placements=env_placements,
                 )
+        return declared_envs
 
-    async def _pin_operation_binding(
+    async def _pin_inline_program_binding(
         self,
         slot_path: str,
-        binding: OperationBinding,
+        binding: ProgramBinding,
         *,
         required_contract: str | None,
         requires: SlotRequires | None,
         owner_id: str,
         collector: PublishCollector,
+        parent_environments: Mapping[str, NamedEnvironmentSpec],
+        parent_env_placements: Mapping[str, ExecutionPlacement | None],
     ) -> None:
-        desc = self._catalog.operation(binding.operation_key)
-        effective_cfg = validate_operation_config(
-            self._catalog, desc, binding.config, slot_path=slot_path
-        )
-        shape = self._catalog.evaluate_shape(binding.operation_key, effective_cfg)
-
-        placement = (
-            ExecutionPlacement.SANDBOXED
-            if binding.placement_profile == "sandboxed"
-            or (self._mediation_gate.requires_sandbox(desc) and binding.placement_profile is None)
-            else ExecutionPlacement.TRUSTED
-        )
-        self._mediation_gate.check(desc, shape, placement=placement)
-
+        assert binding.inline_coordinator_key is not None and binding.inline_config is not None
+        coord_desc = self._catalog.coordinator(binding.inline_coordinator_key)
+        coord_contract = self._catalog.contract(coord_desc.implements)
         adapter_key = resolve_slot_adapter_key(
             self._catalog,
-            target_contract=shape.contract_key,
+            target_contract=coord_desc.implements,
             required_contract=required_contract,
-            label=f"Operation {binding.operation_key!r}",
+            label=f"Inline coordinator {binding.inline_coordinator_key!r}",
         )
         assert_slot_requires(
             self._catalog,
-            desc,
-            effective_contract=shape.contract_key,
+            coord_desc,
+            effective_contract=coord_desc.implements,
             requires=requires,
             slot_path=slot_path,
-            target_key=binding.operation_key,
+            target_key=binding.inline_coordinator_key,
         )
-
-        edges = extract_ref_edges(effective_cfg, desc.ref_fields)
-        op_visited: set[UUID] = set()
-        await collect_resource_closure(
-            self._catalog,
-            self._resources,
-            [(e.target_id, e.required_port) for e in edges],
+        child_imported = {
+            c: parent_env_placements.get(p) for c, p in binding.environment_imports.items()
+        }
+        child_envs = await self._validate_coordinator_body(
+            binding.inline_coordinator_key,
+            binding.inline_config,
             owner_id=owner_id,
+            path_prefix=f"{slot_path}.inline",
             collector=collector,
-            visited=op_visited,
+            imported_placements=child_imported,
         )
-        collector.op_bindings.append(
-            PinnedOperationBinding(
+        validate_child_environment_imports(
+            slot_path=slot_path,
+            imports=binding.environment_imports,
+            parent_environments=parent_environments,
+            child_environments=child_envs,
+        )
+        collector.prog_bindings.append(
+            PinnedProgramBinding(
                 slot_path=slot_path,
-                operation_key=binding.operation_key,
-                effective_contract=shape.contract_key,
-                input_schema=shape.input_schema,
-                output_schema=shape.output_schema,
-                effects=desc.effects,
-                mediation=desc.mediation,
-                supports_reconcile=desc.supports_reconcile,
+                inline_coordinator_key=binding.inline_coordinator_key,
+                inline_config_schema=dict(coord_desc.config_schema),
+                inline_input_schema=dict(coord_contract.metadata.input_schema),
+                inline_output_schema=dict(coord_contract.metadata.output_schema),
                 adapter_key=adapter_key,
-                required_host_ports=shape.required_host_ports,
-                placement_profile=binding.placement_profile,
-                resource_refs=tuple(sorted(op_visited, key=str)),
+                effective_contract=coord_desc.implements,
+                environment_imports=dict(binding.environment_imports),
+                inline_environments=dict(child_envs),
             )
         )
 
@@ -249,42 +269,19 @@ class ProgramPublishService:
         requires: SlotRequires | None,
         owner_id: str,
         collector: PublishCollector,
+        parent_environments: Mapping[str, NamedEnvironmentSpec],
+        parent_env_placements: Mapping[str, ExecutionPlacement | None],
     ) -> None:
         if binding.inline_coordinator_key is not None and binding.inline_config is not None:
-            coord_desc = self._catalog.coordinator(binding.inline_coordinator_key)
-            coord_contract = self._catalog.contract(coord_desc.implements)
-            adapter_key = resolve_slot_adapter_key(
-                self._catalog,
-                target_contract=coord_desc.implements,
+            await self._pin_inline_program_binding(
+                slot_path,
+                binding,
                 required_contract=required_contract,
-                label=f"Inline coordinator {binding.inline_coordinator_key!r}",
-            )
-            assert_slot_requires(
-                self._catalog,
-                coord_desc,
-                effective_contract=coord_desc.implements,
                 requires=requires,
-                slot_path=slot_path,
-                target_key=binding.inline_coordinator_key,
-            )
-            collector.prog_bindings.append(
-                PinnedProgramBinding(
-                    slot_path=slot_path,
-                    inline_coordinator_key=binding.inline_coordinator_key,
-                    inline_config_schema=dict(coord_desc.config_schema),
-                    inline_input_schema=dict(coord_contract.metadata.input_schema),
-                    inline_output_schema=dict(coord_contract.metadata.output_schema),
-                    adapter_key=adapter_key,
-                    effective_contract=coord_desc.implements,
-                    environment_imports=dict(binding.environment_imports),
-                )
-            )
-            await self._validate_coordinator_body(
-                binding.inline_coordinator_key,
-                binding.inline_config,
                 owner_id=owner_id,
-                path_prefix=f"{slot_path}.inline",
                 collector=collector,
+                parent_environments=parent_environments,
+                parent_env_placements=parent_env_placements,
             )
             return
 
@@ -293,19 +290,33 @@ class ProgramPublishService:
             self._programs, binding.program_id, binding.revision, owner_id=owner_id
         )
         child_manifest = RevisionManifest.model_validate(child_rev.manifest)
+        validate_child_environment_imports(
+            slot_path=slot_path, imports=binding.environment_imports,
+            parent_environments=parent_environments, child_environments=child_manifest.environments,
+        )
+
+        async def _load_nested(pid: UUID, rev_num: int) -> RevisionManifest:
+            rev = await require_owned_revision(self._programs, pid, rev_num, owner_id=owner_id)
+            return RevisionManifest.model_validate(rev.manifest)
+
+        await validate_pinned_child_placements(
+            child_manifest, catalog=self._catalog, load_child_manifest=_load_nested,
+            owner_id=owner_id, slot_prefix=slot_path,
+            supplied_placements={
+                c: parent_env_placements.get(p) for c, p in binding.environment_imports.items()
+            },
+            profile_catalog=self._profile_catalog, mediation_gate=self._mediation_gate,
+            visited=frozenset({(binding.program_id, binding.revision)}),
+        )
         child_coord = self._catalog.coordinator(child_manifest.coordinator_key)
         adapter_key = resolve_slot_adapter_key(
-            self._catalog,
-            target_contract=child_manifest.contract_key,
+            self._catalog, target_contract=child_manifest.contract_key,
             required_contract=required_contract,
             label=f"Pinned Program {binding.program_id}@{binding.revision}",
         )
         assert_slot_requires(
-            self._catalog,
-            child_coord,
-            effective_contract=child_manifest.contract_key,
-            requires=requires,
-            slot_path=slot_path,
+            self._catalog, child_coord, effective_contract=child_manifest.contract_key,
+            requires=requires, slot_path=slot_path,
             target_key=f"{binding.program_id}@{binding.revision}",
         )
         for res_ref in child_manifest.resource_closure:
@@ -326,7 +337,7 @@ class ProgramPublishService:
         """Validate draft completely and freeze an immutable non-secret RevisionManifest (K-08)."""
         draft = await self.get_draft(program_id, owner_id)
         collector = PublishCollector()
-        await self._validate_coordinator_body(
+        declared_envs = await self._validate_coordinator_body(
             draft.coordinator_key,
             draft.config,
             owner_id=owner_id,
@@ -349,6 +360,7 @@ class ProgramPublishService:
             operation_bindings=collector.op_bindings,
             program_bindings=collector.prog_bindings,
             resource_closure=sorted_resources,
+            environments=declared_envs,
         )
         manifest = RevisionManifest(
             program_id=draft.program_id,
@@ -363,6 +375,7 @@ class ProgramPublishService:
             operation_bindings=tuple(collector.op_bindings),
             program_bindings=tuple(collector.prog_bindings),
             resource_closure=sorted_resources,
+            environments=declared_envs,
             content_digest=digest,
         )
         if self._policy_hook is not None:

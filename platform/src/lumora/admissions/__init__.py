@@ -22,6 +22,7 @@ from lumora.admissions.models import (
 from lumora.admissions.ports import (
     AdmissionPolicyHook,
     AdmissionStore,
+    AdmittedProgramLauncher,
     ExecutionObserverAuthorizer,
     ProgramExecutionAuthorizer,
 )
@@ -44,6 +45,7 @@ __all__ = [
     "AdmitExecutionRequest",
     "AdmittedExecutionResult",
     "AdmittedExecutionRunner",
+    "AdmittedProgramLauncher",
     "ExecutionLifecycleRecord",
     "ExecutionObserverAuthorizer",
     "ExecutionRunStatus",
